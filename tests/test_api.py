@@ -86,3 +86,76 @@ def test_reset_session(tmp_path, monkeypatch, api_key):
         headers=h,
     ).json()
     assert r["turn_count"] == 1
+
+
+# ---------- Web 鉴权 ----------
+def _login(client, username="rtt", password="rtt"):
+    return client.post("/web/login", json={"username": username, "password": password})
+
+
+def test_login_default_credentials(tmp_path, monkeypatch):
+    """默认账号密码 rtt/rtt 登录成功，下发 httpOnly Cookie。"""
+    client = _client(tmp_path, monkeypatch)
+    r = _login(client)
+    assert r.status_code == 200
+    assert r.json()["ok"] is True
+    cookie = r.cookies.get("pa_session")
+    assert cookie and len(cookie) > 20
+    # 检查 httpOnly 属性
+    set_cookie = r.headers.get("set-cookie", "")
+    assert "httponly" in set_cookie.lower()
+    assert "samesite=lax" in set_cookie.lower()
+
+
+def test_login_wrong_credentials(tmp_path, monkeypatch):
+    client = _client(tmp_path, monkeypatch)
+    assert _login(client, "rtt", "wrong").status_code == 401
+    assert _login(client, "admin", "rtt").status_code == 401
+
+
+def test_web_endpoints_require_login(tmp_path, monkeypatch):
+    """未登录访问 /web/* 返回 401。"""
+    client = _client(tmp_path, monkeypatch)
+    assert client.get("/web/bootstrap").status_code == 401
+    assert client.post("/web/chat", json={"message": "你好"}).status_code == 401
+
+
+def test_session_probe(tmp_path, monkeypatch):
+    client = _client(tmp_path, monkeypatch)
+    assert client.get("/web/session").json()["authenticated"] is False
+    _login(client)
+    assert client.get("/web/session").json()["authenticated"] is True
+
+
+def test_logout(tmp_path, monkeypatch):
+    client = _client(tmp_path, monkeypatch)
+    _login(client)
+    assert client.get("/web/bootstrap").status_code == 200
+    r = client.post("/web/logout")
+    assert r.status_code == 200
+    assert client.get("/web/bootstrap").status_code == 401
+
+
+def test_web_bootstrap_after_login(tmp_path, monkeypatch):
+    """登录后首屏数据返回约定的四个字段。"""
+    client = _client(tmp_path, monkeypatch)
+    _login(client)
+    r = client.get("/web/bootstrap")
+    assert r.status_code == 200
+    data = r.json()
+    assert set(data) >= {"events", "recommendations", "metrics", "stats"}
+    assert isinstance(data["events"], list)
+    assert isinstance(data["recommendations"], list)
+    assert isinstance(data["metrics"], list)
+
+
+def test_web_chat_after_login(tmp_path, monkeypatch):
+    """登录后 BFF 对话可用，前端不传 X-API-Key。"""
+    client = _client(tmp_path, monkeypatch)
+    _login(client)
+    r = client.post("/web/chat", json={"message": "你好", "session_id": "web-1"})
+    assert r.status_code == 200
+    data = r.json()
+    assert data["session_id"] == "web-1"
+    assert isinstance(data["reply"], str) and data["reply"]
+

@@ -18,20 +18,25 @@ import secrets
 import threading
 import time
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 os.environ.setdefault("PYDANTIC_AI_NO_BANNER", "1")
 
-from fastapi import Depends, FastAPI, Header, HTTPException
+from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
 from assistant.config import Settings
 from assistant.core import Conversation, build_agent, log_turn_hook, make_record_hook
+from assistant.metrics.sqlite_store import SQLiteMetricStore
 from assistant.providers import ModelProvider, build_provider
 from assistant.recall import ModelEventExtractor, SQLiteEventStore
 from assistant.recall.tools import register_recall_tools
 from assistant.tools import ToolRegistry, build_default_registry
+from assistant.webauth import COOKIE_NAME, WebAuth
+from assistant.webdata import build_bootstrap
 
 
 # ---------- 请求/响应模型 ----------
@@ -52,6 +57,19 @@ class HealthResponse(BaseModel):
     status: str
     provider: str
     sessions: int
+
+
+class LoginRequest(BaseModel):
+    username: str = Field(min_length=1, description="账号")
+    password: str = Field(min_length=1, description="密码")
+
+
+class OkResponse(BaseModel):
+    ok: bool
+
+
+class SessionResponse(BaseModel):
+    authenticated: bool
 
 
 # ---------- 会话管理 ----------
@@ -118,16 +136,36 @@ class SessionStore:
             del self._sessions[k]
 
 
+class StripApiPrefixMiddleware:
+    """纯 ASGI 中间件：把 /api/xxx 重写为 /xxx 再交给路由。
+
+    前端统一以 /api 作为 base（与 Vite 开发代理一致），生产同源部署时由本中间件剥离前缀，
+    这样前后端行为在开发/生产完全一致，无需改前端代码。
+    """
+
+    def __init__(self, app: Any) -> None:
+        self.app = app
+
+    async def __call__(self, scope: dict, receive: Any, send: Any) -> None:
+        if scope["type"] == "http" and scope["path"].startswith("/api/"):
+            scope = dict(scope)
+            scope["path"] = scope["path"][4:]  # 去掉 "/api"
+            scope["raw_path"] = scope["path"].encode()
+        await self.app(scope, receive, send)
+
+
 # ---------- 应用工厂 ----------
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or Settings.from_env()
     provider = build_provider(settings)
     registry = build_default_registry()
     store = SQLiteEventStore(settings.data_dir / settings.events_db)
+    metric_store = SQLiteMetricStore(settings.data_dir / settings.metrics_db)
     register_recall_tools(registry, store)
     sessions = SessionStore(settings, provider, registry, store)
 
     api_key = os.getenv("ASSISTANT_API_KEY_TOKEN", "").strip()
+    web_auth = WebAuth()
     cors_origins = [
         o.strip()
         for o in os.getenv("ASSISTANT_CORS_ORIGINS", "*").split(",")
@@ -139,13 +177,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         version="0.1.0",
         description="个人助理对话接口：多终端会话隔离 + 工具调用 + 事件自动记录",
     )
+    # Cookie 鉴权需要 allow_credentials=True；浏览器不允许 "*" 与 credentials 同用，
+    # 因此跨域时必须配置明确域名。同源部署（Nginx 反代）不受 CORS 影响。
+    allow_credentials = "*" not in cors_origins
     app.add_middleware(
         CORSMiddleware,
         allow_origins=cors_origins,
-        allow_credentials=False,
+        allow_credentials=allow_credentials,
         allow_methods=["POST", "GET"],
         allow_headers=["Content-Type", "X-API-Key"],
     )
+    # /api 前缀剥离：必须在路由匹配前生效，故用纯 ASGI 中间件包在最外层
+    app.add_middleware(StripApiPrefixMiddleware)
+
     # 挂到 app.state，便于测试与运维检查
     app.state.settings = settings
     app.state.sessions = sessions
@@ -158,16 +202,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if not x_api_key or not secrets.compare_digest(x_api_key, api_key):
             raise HTTPException(status_code=401, detail="无效或缺失的 API Key")
 
-    @app.get("/health", response_model=HealthResponse)
-    def health() -> HealthResponse:
-        return HealthResponse(
-            status="ok",
-            provider=provider.description,
-            sessions=sessions.count(),
-        )
+    def require_web_session(request: Request) -> None:
+        """Web 前端鉴权：校验 httpOnly Cookie 里的 session token。"""
+        token = request.cookies.get(COOKIE_NAME)
+        if not web_auth.validate(token):
+            raise HTTPException(status_code=401, detail="未登录或会话已过期")
 
-    @app.post("/chat", response_model=ChatResponse, dependencies=[Depends(require_key)])
-    def chat(req: ChatRequest) -> ChatResponse:
+    def _run_chat(req: ChatRequest) -> ChatResponse:
+        """对话执行核心：/chat 与 /web/chat（BFF）共用。"""
         session = sessions.get(req.session_id, reset=req.reset)
         with session.lock:
             try:
@@ -185,6 +227,86 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 turn_count=session.conversation.turn_count,
                 hook_notes=result.hook_notes,
             )
+
+    @app.get("/health", response_model=HealthResponse)
+    def health() -> HealthResponse:
+        return HealthResponse(
+            status="ok",
+            provider=provider.description,
+            sessions=sessions.count(),
+        )
+
+    @app.post("/chat", response_model=ChatResponse, dependencies=[Depends(require_key)])
+    def chat(req: ChatRequest) -> ChatResponse:
+        return _run_chat(req)
+
+    # ---------- Web 鉴权 ----------
+    SESSION_MAX_AGE = 7 * 86400
+
+    def _set_session_cookie(response: Response, token: str) -> None:
+        response.set_cookie(
+            key=COOKIE_NAME,
+            value=token,
+            max_age=SESSION_MAX_AGE,
+            httponly=True,
+            samesite="lax",
+            secure=WebAuth.cookie_secure(),
+            path="/",
+        )
+
+    @app.post("/web/login", response_model=OkResponse)
+    def web_login(req: LoginRequest, response: Response) -> OkResponse:
+        """账号密码登录，成功下发 httpOnly Session Cookie。"""
+        token = web_auth.authenticate(req.username, req.password)
+        if token is None:
+            raise HTTPException(status_code=401, detail="账号或密码错误")
+        _set_session_cookie(response, token)
+        return OkResponse(ok=True)
+
+    @app.post("/web/logout", response_model=OkResponse)
+    def web_logout(request: Request, response: Response) -> OkResponse:
+        """登出：服务端吊销 token 并清除 Cookie。"""
+        web_auth.revoke(request.cookies.get(COOKIE_NAME))
+        response.delete_cookie(key=COOKIE_NAME, path="/")
+        return OkResponse(ok=True)
+
+    @app.get("/web/session", response_model=SessionResponse)
+    def web_session(request: Request) -> SessionResponse:
+        """前端启动时探测登录态（免鉴权，仅返回是否登录）。"""
+        return SessionResponse(authenticated=web_auth.validate(request.cookies.get(COOKIE_NAME)))
+
+    # ---------- Web BFF（需登录） ----------
+    # 对话不校验 X-API-Key，而是校验 Web Session Cookie；模型 key 始终留在服务端。
+    @app.get("/web/bootstrap", dependencies=[Depends(require_web_session)])
+    def web_bootstrap() -> dict:
+        """首屏数据：事件档案 + 指标概览 + 推荐，全部只读。"""
+        return build_bootstrap(store, metric_store)
+
+    @app.post("/web/chat", response_model=ChatResponse, dependencies=[Depends(require_web_session)])
+    def web_chat(req: ChatRequest) -> ChatResponse:
+        """BFF 对话代理：服务端持有模型 key，前端只需登录 Cookie。"""
+        return _run_chat(req)
+
+    # ---------- 同源静态托管（前端） ----------
+    # 放在所有 API 路由之后，作为兜底；/api 前缀已被中间件剥离，不会误命中。
+    web_dist = Path(
+        os.getenv("ASSISTANT_WEB_DIST")
+        or str(Path(__file__).resolve().parents[2] / "web" / "dist")
+    )
+
+    @app.get("/{full_path:path}", include_in_schema=False)
+    def serve_frontend(full_path: str) -> FileResponse:
+        """托管 Vue 构建产物；未知路径回退到 index.html（SPA）。"""
+        if not web_dist.is_dir():
+            raise HTTPException(status_code=404, detail="前端未构建")
+        candidate = (web_dist / full_path).resolve()
+        # 防目录穿越：只允许访问 web_dist 内的文件
+        if candidate.is_file() and candidate.is_relative_to(web_dist.resolve()):
+            return FileResponse(candidate)
+        index = web_dist / "index.html"
+        if index.is_file():
+            return FileResponse(index)
+        raise HTTPException(status_code=404, detail="前端入口不存在")
 
     return app
 

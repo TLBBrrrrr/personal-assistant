@@ -1,0 +1,228 @@
+<script setup lang="ts">
+import { onMounted, ref } from 'vue'
+import { checkSession, fetchBootstrap, logout, makeSessionId, sendChat } from './api'
+import type { BootstrapData, ChatMessage, EventItem } from './types'
+import { greeting } from './utils'
+import ComposerBox from './components/ComposerBox.vue'
+import HistoryPanel from './components/HistoryPanel.vue'
+import InsightsPanel from './components/InsightsPanel.vue'
+import LoginView from './components/LoginView.vue'
+import MessageItem from './components/MessageItem.vue'
+
+const authed = ref(false)
+const authChecking = ref(true)
+const sessionId = makeSessionId()
+const boot = ref<BootstrapData>({
+  events: [], recommendations: [], metrics: [], stats: { event_count: 0, metric_count: 0 },
+})
+const bootLoading = ref(true)
+const messages = ref<ChatMessage[]>([])
+const sending = ref(false)
+const error = ref('')
+const showHistory = ref(false) // 移动端抽屉
+const showInsights = ref(false)
+const chatScroll = ref<HTMLElement | null>(null)
+
+const suggestions = [
+  { icon: '📝', text: '帮我记一件事：明天下午三点开会' },
+  { icon: '🔍', text: '我上周做了什么？' },
+  { icon: '💪', text: '根据我的健康数据给我一些建议' },
+  { icon: '🗓️', text: '总结一下我最近的工作' },
+]
+
+async function loadBoot() {
+  bootLoading.value = true
+  boot.value = await fetchBootstrap()
+  bootLoading.value = false
+}
+
+function scrollToBottom() {
+  requestAnimationFrame(() => {
+    chatScroll.value?.scrollTo({ top: chatScroll.value.scrollHeight, behavior: 'smooth' })
+  })
+}
+
+async function handleSend(text: string) {
+  if (sending.value) return
+  error.value = ''
+  const now = new Date().toISOString()
+  messages.value.push({ id: crypto.randomUUID(), role: 'user', content: text, created_at: now })
+  const pendingId = crypto.randomUUID()
+  messages.value.push({
+    id: pendingId, role: 'assistant', content: '', created_at: now, pending: true,
+  })
+  sending.value = true
+  scrollToBottom()
+  try {
+    const result = await sendChat(text, sessionId)
+    const idx = messages.value.findIndex((m) => m.id === pendingId)
+    if (idx >= 0) {
+      messages.value[idx] = {
+        ...messages.value[idx], content: result.reply, pending: false,
+      }
+    }
+    // 可能记录了新事件，刷新侧栏
+    await loadBoot()
+  } catch (e) {
+    const idx = messages.value.findIndex((m) => m.id === pendingId)
+    if (idx >= 0) messages.value.splice(idx, 1)
+    error.value = e instanceof Error ? e.message : '出了点问题，请重试'
+  } finally {
+    sending.value = false
+    scrollToBottom()
+  }
+}
+
+function handleEventSelect(event: EventItem) {
+  handleSend(`回忆一下这件事：${event.title}。${event.content}`)
+  showHistory.value = false
+}
+
+async function onLoginSuccess() {
+  authed.value = true
+  await loadBoot()
+}
+
+async function handleLogout() {
+  await logout()
+  authed.value = false
+  messages.value = []
+  boot.value = { events: [], recommendations: [], metrics: [], stats: { event_count: 0, metric_count: 0 } }
+}
+
+onMounted(async () => {
+  authed.value = await checkSession()
+  authChecking.value = false
+  if (authed.value) await loadBoot()
+})
+</script>
+
+<template>
+  <!-- 会话探测中 -->
+  <div v-if="authChecking" class="flex h-screen items-center justify-center">
+    <div class="h-8 w-8 animate-spin rounded-full border-2 border-black/10 border-t-[#007aff] dark:border-white/15 dark:border-t-[#007aff]" />
+  </div>
+
+  <!-- 未登录：登录页 -->
+  <LoginView v-else-if="!authed" @success="onLoginSuccess" />
+
+  <!-- 已登录：主界面 -->
+  <div v-else class="flex h-screen flex-col overflow-hidden">
+    <!-- 顶栏 -->
+    <header class="glass z-20 flex h-14 shrink-0 items-center justify-between border-b border-black/5 px-4 dark:border-white/5 md:px-6">
+      <div class="flex items-center gap-3">
+        <button
+          @click="showHistory = !showHistory"
+          class="flex h-8 w-8 items-center justify-center rounded-lg hover:bg-black/5 dark:hover:bg-white/10 lg:hidden"
+          aria-label="历史记录"
+        >
+          <svg viewBox="0 0 24 24" class="h-5 w-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h16" /></svg>
+        </button>
+        <div class="flex h-8 w-8 items-center justify-center rounded-[10px] bg-gradient-to-br from-[#007aff] to-[#5e5ce6] text-white shadow-sm">
+          <svg viewBox="0 0 24 24" class="h-[19px] w-[19px]" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 3a6 6 0 0 0-6 6c0 2 .8 3.5 2 4.5V17a2 2 0 0 0 2 2h4a2 2 0 0 0 2-2v-3.5c1.2-1 2-2.5 2-4.5a6 6 0 0 0-6-6Z" /><path d="M9 21h6" />
+          </svg>
+        </div>
+        <div>
+          <h1 class="text-[15px] font-semibold leading-tight tracking-tight">个人助理</h1>
+          <p class="text-[11px] leading-tight text-black/40 dark:text-white/40">随时记录，随时想起</p>
+        </div>
+      </div>
+      <div class="flex items-center gap-2">
+        <span class="hidden items-center gap-1.5 rounded-full bg-green-500/10 px-2.5 py-1 text-[11px] font-medium text-green-600 dark:text-green-400 sm:flex">
+          <span class="h-1.5 w-1.5 rounded-full bg-green-500" />
+          在线
+        </span>
+        <button
+          @click="showInsights = !showInsights"
+          class="flex h-8 w-8 items-center justify-center rounded-lg hover:bg-black/5 dark:hover:bg-white/10 xl:hidden"
+          aria-label="推荐"
+        >
+          <svg viewBox="0 0 24 24" class="h-5 w-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3" /><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1 7 17M17 7l2.1-2.1" /></svg>
+        </button>
+        <button
+          @click="handleLogout"
+          class="flex h-8 w-8 items-center justify-center rounded-lg text-black/45 hover:bg-black/5 hover:text-black/70 dark:text-white/45 dark:hover:bg-white/10 dark:hover:text-white/70"
+          aria-label="登出"
+          title="登出"
+        >
+          <svg viewBox="0 0 24 24" class="h-[18px] w-[18px]" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" /><path d="m16 17 5-5-5-5M21 12H9" /></svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- 主体 -->
+    <div class="relative flex min-h-0 flex-1">
+      <!-- 左侧：事件档案 -->
+      <aside
+        class="glass w-[290px] shrink-0 border-r border-black/5 p-4 dark:border-white/5 max-lg:absolute max-lg:inset-y-0 max-lg:left-0 max-lg:z-30 max-lg:w-[300px] max-lg:transition-transform"
+        :class="showHistory ? 'max-lg:translate-x-0' : 'max-lg:-translate-x-full'"
+      >
+        <HistoryPanel :events="boot.events" :loading="bootLoading" @select="handleEventSelect" />
+      </aside>
+
+      <!-- 中间：对话 -->
+      <main class="flex min-w-0 flex-1 flex-col">
+        <div ref="chatScroll" class="min-h-0 flex-1 overflow-y-auto px-4 py-6 md:px-8">
+          <div class="mx-auto max-w-[760px]">
+            <!-- 欢迎态 -->
+            <div v-if="messages.length === 0" class="fade-up flex min-h-[60vh] flex-col items-center justify-center pb-8 text-center">
+              <div class="mb-5 flex h-16 w-16 items-center justify-center rounded-[22px] bg-gradient-to-br from-[#007aff] to-[#5e5ce6] text-white shadow-lg shadow-blue-500/20">
+                <svg viewBox="0 0 24 24" class="h-9 w-9" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M12 3a6 6 0 0 0-6 6c0 2 .8 3.5 2 4.5V17a2 2 0 0 0 2 2h4a2 2 0 0 0 2-2v-3.5c1.2-1 2-2.5 2-4.5a6 6 0 0 0-6-6Z" /><path d="M9 21h6" />
+                </svg>
+              </div>
+              <h2 class="text-[30px] font-semibold tracking-tight md:text-[34px]">{{ greeting() }}，我是你的助理</h2>
+              <p class="mt-2 text-[15px] text-black/45 dark:text-white/45">记下每一件小事，也需要时帮你找到它们</p>
+
+              <div class="mt-8 grid w-full max-w-[560px] grid-cols-1 gap-2 sm:grid-cols-2">
+                <button
+                  v-for="s in suggestions"
+                  :key="s.text"
+                  @click="handleSend(s.text)"
+                  class="group flex items-center gap-3 rounded-2xl border border-black/5 bg-white/50 px-3.5 py-3 text-left text-[13px] transition-all hover:-translate-y-0.5 hover:border-black/10 hover:bg-white/80 hover:shadow-md dark:border-white/5 dark:bg-white/[0.03] dark:hover:bg-white/[0.07]"
+                >
+                  <span class="text-lg">{{ s.icon }}</span>
+                  <span class="flex-1 text-black/65 dark:text-white/65">{{ s.text }}</span>
+                  <svg viewBox="0 0 24 24" class="h-3.5 w-3.5 text-black/20 transition-transform group-hover:translate-x-0.5 dark:text-white/20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="m9 6 6 6-6 6" /></svg>
+                </button>
+              </div>
+            </div>
+
+            <!-- 对话消息 -->
+            <div v-else class="space-y-6 pb-4">
+              <MessageItem v-for="m in messages" :key="m.id" :message="m" />
+            </div>
+          </div>
+        </div>
+
+        <!-- 输入区 -->
+        <div class="shrink-0 px-4 pb-5 pt-2 md:px-8">
+          <div class="mx-auto max-w-[760px]">
+            <p v-if="error" class="mb-2 flex items-center gap-1.5 px-2 text-[12px] text-red-500">
+              <svg viewBox="0 0 24 24" class="h-3.5 w-3.5" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9" /><path d="M12 8v5M12 16h.01" stroke-linecap="round" /></svg>
+              {{ error }}
+            </p>
+            <ComposerBox :loading="sending" @send="handleSend" />
+            <p class="mt-2 text-center text-[10px] text-black/25 dark:text-white/25">回复由 AI 生成，重要信息请核对</p>
+          </div>
+        </div>
+      </main>
+
+      <!-- 右侧：推荐 -->
+      <aside
+        class="glass w-[300px] shrink-0 border-l border-black/5 p-4 dark:border-white/5 max-xl:absolute max-xl:inset-y-0 max-xl:right-0 max-xl:z-30 max-xl:w-[300px] max-xl:transition-transform"
+        :class="showInsights ? 'max-xl:translate-x-0' : 'max-xl:translate-x-full'"
+      >
+        <InsightsPanel :recommendations="boot.recommendations" :metrics="boot.metrics" :loading="bootLoading" />
+      </aside>
+
+      <!-- 移动端遮罩 -->
+      <div
+        v-if="showHistory || showInsights"
+        @click="showHistory = false; showInsights = false"
+        class="absolute inset-0 z-20 bg-black/20 backdrop-blur-sm xl:hidden"
+      />
+    </div>
+  </div>
+</template>

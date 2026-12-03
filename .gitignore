@@ -17,8 +17,20 @@ data/*.sqlite
 data/credentials/
 *.key
 
+# 部署凭据（禁止提交）
+.deploy_credentials
+
 # 测试与缓存
 .pytest_cache/
 .pytest_tmp/
 .mypy_cache/
 *.log
+
+# 前端（web/）
+web/node_modules/
+web/dist/
+web/.vite/
+*.tsbuildinfo
+
+# 预览截图（不入库）
+web/preview*.png
