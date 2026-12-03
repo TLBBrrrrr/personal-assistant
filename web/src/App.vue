@@ -2,7 +2,7 @@
 import { onMounted, ref } from 'vue'
 import { checkSession, fetchBootstrap, logout, makeSessionId, sendChat } from './api'
 import type { BootstrapData, ChatMessage, EventItem } from './types'
-import { greeting } from './utils'
+import { greeting, uid } from './utils'
 import ComposerBox from './components/ComposerBox.vue'
 import HistoryPanel from './components/HistoryPanel.vue'
 import InsightsPanel from './components/InsightsPanel.vue'
@@ -46,8 +46,8 @@ async function handleSend(text: string) {
   if (sending.value) return
   error.value = ''
   const now = new Date().toISOString()
-  messages.value.push({ id: crypto.randomUUID(), role: 'user', content: text, created_at: now })
-  const pendingId = crypto.randomUUID()
+  messages.value.push({ id: uid(), role: 'user', content: text, created_at: now })
+  const pendingId = uid()
   messages.value.push({
     id: pendingId, role: 'assistant', content: '', created_at: now, pending: true,
   })

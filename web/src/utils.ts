@@ -1,3 +1,14 @@
+/**
+ * 生成唯一 id。crypto.randomUUID 仅在安全上下文（HTTPS / localhost）可用，
+ * 公网 HTTP 访问 IP 时不存在，故做降级：优先 randomUUID，否则用时间戳+随机数。
+ */
+export function uid(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID()
+  }
+  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`
+}
+
 export function relativeTime(iso: string): string {
   const then = new Date(iso).getTime()
   if (Number.isNaN(then)) return ''

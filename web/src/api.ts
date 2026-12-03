@@ -1,4 +1,5 @@
 import type { BootstrapData, ChatResult } from './types'
+import { uid } from './utils'
 
 const BASE = '/api'
 
@@ -155,7 +156,7 @@ export function makeSessionId(): string {
   const key = 'assistant-session-id'
   let id = localStorage.getItem(key)
   if (!id) {
-    id = `web-${crypto.randomUUID()}`
+    id = `web-${uid()}`
     localStorage.setItem(key, id)
   }
   return id
