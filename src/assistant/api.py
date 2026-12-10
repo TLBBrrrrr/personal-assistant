@@ -29,10 +29,10 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
 from assistant.config import Settings
-from assistant.core import Conversation, build_agent, log_turn_hook, make_record_hook
+from assistant.core import Conversation, build_agent, log_turn_hook
 from assistant.metrics.sqlite_store import SQLiteMetricStore
 from assistant.providers import ModelProvider, build_provider
-from assistant.recall import ModelEventExtractor, SQLiteEventStore
+from assistant.recall import SQLiteEventStore
 from assistant.recall.tools import register_recall_tools
 from assistant.tools import ToolRegistry, build_default_registry
 from assistant.webauth import COOKIE_NAME, WebAuth
@@ -104,13 +104,13 @@ class SessionStore:
     def _new_conversation(self) -> Conversation:
         agent = build_agent(self._settings, self._registry, self._provider)
         conversation = Conversation(
-            agent=agent, history_limit=self._settings.history_limit
+            agent=agent,
+            history_limit=self._settings.history_limit,
+            event_store=self._store if self._settings.auto_record else None,
+            auto_record=self._settings.auto_record,
         )
         if self._settings.hook_enabled:
             conversation.add_hook(log_turn_hook)
-        if self._settings.auto_record:
-            extractor = ModelEventExtractor(self._provider.get_model(), self._store)
-            conversation.add_hook(make_record_hook(extractor))
         return conversation
 
     def get(self, session_id: str, *, reset: bool = False) -> _Session:

@@ -12,6 +12,30 @@ from uuid import uuid4
 from pydantic import BaseModel, Field
 
 
+class EventDraft(BaseModel):
+    """事件草稿：模型单次调用里顺带抽出的待落库事件（尚未落库）。"""
+
+    title: str
+    content: str = ""
+    type: str = "experience"
+    tags: list[str] = Field(default_factory=list)
+    entities: list[str] = Field(default_factory=list)
+    mood: str | None = None
+    importance: float = 0.5
+    when_hint: str = ""
+
+
+class TurnOutput(BaseModel):
+    """一轮对话的结构化输出：回复 + 顺带抽取的事件。
+
+    主 Agent 一次调用同时产出两者，模型明确知道自己在记录，
+    解决"模型说记不了、但 hook 其实记了"的感知错位。
+    """
+
+    reply: str
+    events: list[EventDraft] = Field(default_factory=list)
+
+
 class Event(BaseModel):
     """主观生活事件与感受（存 EventStore）。"""
 

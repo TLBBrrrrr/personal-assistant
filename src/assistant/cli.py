@@ -14,9 +14,9 @@ import sys
 os.environ.setdefault("PYDANTIC_AI_NO_BANNER", "1")
 
 from assistant.config import Settings
-from assistant.core import Conversation, build_agent, log_turn_hook, make_record_hook
+from assistant.core import Conversation, build_agent, log_turn_hook
 from assistant.providers import build_provider
-from assistant.recall import ModelEventExtractor, SQLiteEventStore
+from assistant.recall import SQLiteEventStore
 from assistant.recall.tools import register_recall_tools
 from assistant.tools import build_default_registry
 
@@ -54,13 +54,14 @@ def main() -> None:
 
     agent = build_agent(settings, registry, provider)
 
-    conversation = Conversation(agent=agent, history_limit=settings.history_limit)
-    extractor = None
+    conversation = Conversation(
+        agent=agent,
+        history_limit=settings.history_limit,
+        event_store=store if settings.auto_record else None,
+        auto_record=settings.auto_record,
+    )
     if settings.hook_enabled:
         conversation.add_hook(log_turn_hook)
-    if settings.auto_record:
-        extractor = ModelEventExtractor(provider.get_model(), store)
-        conversation.add_hook(make_record_hook(extractor))
 
     print("=" * 56)
     print("个人助理 · Phase 1B 对话循环")

@@ -18,21 +18,8 @@ from pydantic import BaseModel, Field
 from pydantic_ai import Agent
 from pydantic_ai.models import Model
 
-from assistant.models import Event
+from assistant.models import Event, EventDraft
 from assistant.recall.sqlite_store import SQLiteEventStore
-
-
-class EventDraft(BaseModel):
-    """模型输出的单条事件草稿（尚未落库）。"""
-
-    title: str
-    content: str = ""
-    type: str = "experience"
-    tags: list[str] = Field(default_factory=list)
-    entities: list[str] = Field(default_factory=list)
-    mood: str | None = None
-    importance: float = 0.5
-    when_hint: str = ""
 
 
 class ExtractionResult(BaseModel):
@@ -122,6 +109,43 @@ def resolve_when(hint: str, now: datetime | None = None) -> datetime:
     return base
 
 
+def save_drafts(
+    drafts: list[EventDraft],
+    store: SQLiteEventStore,
+    *,
+    dedup_hours: int = 24,
+    now: datetime | None = None,
+) -> list[Event]:
+    """把事件草稿解析时间、去重后落库，返回真正保存的事件。
+
+    供两条路径复用：单次结构化输出（新）与旧抽取器。任何单条异常跳过，
+    不影响其它条目；整体异常由调用方兜底。
+    """
+    base = now or datetime.now().astimezone()
+    saved: list[Event] = []
+    for draft in drafts:
+        if not draft.title or not draft.title.strip():
+            continue
+        if store.similar_exists(draft.title, within_hours=dedup_hours):
+            continue
+        event = Event(
+            id="",
+            occurred_at=resolve_when(draft.when_hint, base),
+            recorded_at=base,
+            source="dialogue",
+            type=draft.type or "experience",
+            title=draft.title.strip(),
+            content=draft.content or draft.title,
+            tags=draft.tags[:8],
+            entities=draft.entities[:8],
+            mood=draft.mood,
+            importance=max(0.0, min(1.0, draft.importance)),
+        )
+        store.add(event)
+        saved.append(event)
+    return saved
+
+
 def _cn_num(text: str) -> int | None:
     mapping = {
         "一": 1, "二": 2, "两": 2, "三": 3, "四": 4, "五": 5,
@@ -154,30 +178,7 @@ class ModelEventExtractor:
             data: ExtractionResult = result.output
             if not data.worth_recording:
                 return []
-
-            now = datetime.now().astimezone()
-            saved: list[Event] = []
-            for draft in data.events:
-                if not draft.title.strip():
-                    continue
-                if self.store.similar_exists(draft.title, within_hours=self.dedup_hours):
-                    continue
-                event = Event(
-                    id="",
-                    occurred_at=resolve_when(draft.when_hint, now),
-                    recorded_at=now,
-                    source="dialogue",
-                    type=draft.type or "experience",
-                    title=draft.title.strip(),
-                    content=draft.content or draft.title,
-                    tags=draft.tags[:8],
-                    entities=draft.entities[:8],
-                    mood=draft.mood,
-                    importance=max(0.0, min(1.0, draft.importance)),
-                )
-                self.store.add(event)
-                saved.append(event)
-            return saved
+            return save_drafts(data.events, self.store, dedup_hours=self.dedup_hours)
         except Exception:
             # 抽取是后处理，失败绝不能影响主对话
             return []

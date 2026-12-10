@@ -5,6 +5,7 @@ from __future__ import annotations
 from pydantic_ai import Agent
 
 from assistant.config import Settings
+from assistant.models import TurnOutput
 from assistant.prompts import load_system_prompt
 from assistant.providers import ModelProvider, build_provider
 from assistant.tools import ToolRegistry
@@ -28,5 +29,6 @@ def build_agent(
         model,
         instructions=load_system_prompt(),
         tools=tool_fns,
+        output_type=TurnOutput,
     )
     return agent
