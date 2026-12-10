@@ -4,8 +4,8 @@ import { login } from '../api'
 
 const emit = defineEmits<{ success: [] }>()
 
-const username = ref('rtt')
-const password = ref('rtt')
+const username = ref('')
+const password = ref('')
 const loading = ref(false)
 const error = ref('')
 
@@ -75,8 +75,6 @@ async function submit() {
           {{ loading ? '登录中…' : '登录' }}
         </button>
       </form>
-
-      <p class="mt-6 text-center text-[11px] text-black/30 dark:text-white/30">默认账号与密码：rtt</p>
     </div>
   </div>
 </template>
