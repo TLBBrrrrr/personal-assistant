@@ -78,6 +78,25 @@ export async function sendChat(
   return (await res.json()) as ChatResult
 }
 
+/** 编辑事件档案的部分字段。 */
+export async function updateEvent(
+  id: string,
+  patch: { title?: string; content?: string; type?: string; tags?: string[]; occurred_at?: string },
+): Promise<void> {
+  const res = await request(`/web/events/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(patch),
+  })
+  if (!res.ok) throw new Error(await errorDetail(res, `编辑失败（${res.status}）`))
+}
+
+/** 删除事件档案。 */
+export async function deleteEvent(id: string): Promise<void> {
+  const res = await request(`/web/events/${encodeURIComponent(id)}`, { method: 'DELETE' })
+  if (!res.ok) throw new Error(await errorDetail(res, `删除失败（${res.status}）`))
+}
+
 // ---------- Mock 回退数据（仅后端未启动时使用） ----------
 
 function mockBootstrap(): BootstrapData {

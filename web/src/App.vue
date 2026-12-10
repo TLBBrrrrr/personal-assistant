@@ -158,7 +158,7 @@ onMounted(async () => {
         class="glass w-[290px] shrink-0 border-r border-black/5 p-4 dark:border-white/5 max-lg:absolute max-lg:inset-y-0 max-lg:left-0 max-lg:z-30 max-lg:w-[300px] max-lg:transition-transform"
         :class="showHistory ? 'max-lg:translate-x-0' : 'max-lg:-translate-x-full'"
       >
-        <HistoryPanel :events="boot.events" :loading="bootLoading" @select="handleEventSelect" />
+        <HistoryPanel :events="boot.events" :loading="bootLoading" @select="handleEventSelect" @changed="loadBoot" />
       </aside>
 
       <!-- 中间：对话 -->

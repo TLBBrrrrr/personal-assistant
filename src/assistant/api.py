@@ -72,6 +72,16 @@ class SessionResponse(BaseModel):
     authenticated: bool
 
 
+class EventPatchRequest(BaseModel):
+    """编辑事件档案：只接受可安全修改的字段，未知字段忽略。"""
+
+    title: str | None = Field(default=None, min_length=1, max_length=200)
+    content: str | None = Field(default=None, max_length=10_000)
+    type: str | None = Field(default=None, max_length=64)
+    tags: list[str] | None = None
+    occurred_at: str | None = None  # ISO 8601
+
+
 # ---------- 会话管理 ----------
 @dataclass
 class _Session:
@@ -286,6 +296,33 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def web_chat(req: ChatRequest) -> ChatResponse:
         """BFF 对话代理：服务端持有模型 key，前端只需登录 Cookie。"""
         return _run_chat(req)
+
+    @app.patch("/web/events/{event_id}", dependencies=[Depends(require_web_session)])
+    def web_update_event(event_id: str, req: EventPatchRequest) -> dict:
+        """编辑事件档案：只更新显式传入的字段。"""
+        if store.get(event_id) is None:
+            raise HTTPException(status_code=404, detail="事件不存在")
+        patch = req.model_dump(exclude_none=True)
+        if "occurred_at" in patch:
+            from datetime import datetime
+
+            try:
+                patch["occurred_at"] = datetime.fromisoformat(patch["occurred_at"])
+            except ValueError:
+                raise HTTPException(status_code=400, detail="occurred_at 不是合法 ISO 8601 时间")
+        if "tags" in patch:
+            patch["tags"] = [str(t).strip() for t in patch["tags"] if str(t).strip()][:20]
+        ok = store.update(event_id, patch)
+        if not ok:
+            raise HTTPException(status_code=404, detail="事件不存在")
+        return {"ok": True}
+
+    @app.delete("/web/events/{event_id}", dependencies=[Depends(require_web_session)])
+    def web_delete_event(event_id: str) -> dict:
+        """删除事件档案。"""
+        if not store.delete(event_id):
+            raise HTTPException(status_code=404, detail="事件不存在")
+        return {"ok": True}
 
     # ---------- 同源静态托管（前端） ----------
     # 放在所有 API 路由之后，作为兜底；/api 前缀已被中间件剥离，不会误命中。

@@ -159,3 +159,48 @@ def test_web_chat_after_login(tmp_path, monkeypatch):
     assert data["session_id"] == "web-1"
     assert isinstance(data["reply"], str) and data["reply"]
 
+
+
+# ---------- 事件档案编辑/删除 ----------
+def test_event_update_requires_login(tmp_path, monkeypatch):
+    """未登录不能编辑事件。"""
+    client = _client(tmp_path, monkeypatch)
+    assert client.patch("/web/events/abc", json={"title": "改"}).status_code == 401
+    assert client.delete("/web/events/abc").status_code == 401
+
+
+def test_event_update_and_delete(tmp_path, monkeypatch):
+    """登录后编辑标题/内容/标签，再删除，全程走事件库。"""
+    from datetime import datetime
+
+    from assistant.models import Event
+    from assistant.recall import SQLiteEventStore
+
+    store = SQLiteEventStore(tmp_path / "events.db")
+    now = datetime.now().astimezone()
+    eid = store.add(Event(
+        id="", occurred_at=now, recorded_at=now, source="dialogue",
+        type="experience", title="原标题", content="原内容", tags=["旧"],
+    ))
+
+    client = _client(tmp_path, monkeypatch)
+    _login(client)
+
+    r = client.patch(f"/web/events/{eid}", json={
+        "title": "新标题", "content": "新内容", "tags": ["工作", "会议"],
+    })
+    assert r.status_code == 200
+    got = store.get(eid)
+    assert got.title == "新标题"
+    assert got.content == "新内容"
+    assert got.tags == ["工作", "会议"]
+
+    r = client.patch(f"/web/events/{eid}", json={"occurred_at": "not-a-date"})
+    assert r.status_code == 400
+
+    r = client.delete(f"/web/events/{eid}")
+    assert r.status_code == 200
+    assert store.get(eid) is None
+
+    assert client.delete(f"/web/events/{eid}").status_code == 404
+    assert client.patch(f"/web/events/{eid}", json={"title": "x"}).status_code == 404
