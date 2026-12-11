@@ -29,14 +29,19 @@ ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_DB = ROOT / "data" / "events.db"
 sys.path.insert(0, str(ROOT / "src"))
 
-from assistant.recall import extract_time_hint, resolve_range  # noqa: E402
+from assistant.recall import app_tz, extract_time_hint, resolve_range  # noqa: E402
 from assistant.recall.sqlite_store import SQLiteEventStore  # noqa: E402
+
+
+def _local(dt: datetime) -> datetime:
+    """统一按应用时区显示，避免库里 UTC 时间和本地日期对不上。"""
+    return dt.astimezone(app_tz())
 
 
 def _fmt(dt: datetime | None) -> str:
     if dt is None:
         return "-"
-    return dt.strftime("%Y-%m-%d %H:%M")
+    return _local(dt).strftime("%Y-%m-%d %H:%M")
 
 
 def _show(e) -> str:
@@ -70,12 +75,14 @@ def main() -> int:
     for e in events:
         hint = extract_time_hint(f"{e.title} {e.content}")
         if not hint:
-            skipped.append((e.title, e.recorded_at.strftime("%Y-%m-%d %H:%M")))
+            skipped.append((e.title, _local(e.recorded_at).strftime("%Y-%m-%d %H:%M")))
             continue
-        # 基准必须是记录时刻，不是"现在"——否则"昨晚"会算到跑脚本的那天
-        span = resolve_range(hint, e.recorded_at)
+        # 基准必须是记录时刻，不是"现在"——否则"昨晚"会算到跑脚本的那天。
+        # 再转成应用时区：库里可能是 UTC 存储，日界要按用户本地（默认 Asia/Shanghai）算。
+        base = e.recorded_at.astimezone(app_tz())
+        span = resolve_range(hint, base)
         if span.start is None:
-            skipped.append((e.title, e.recorded_at.strftime("%Y-%m-%d %H:%M")))
+            skipped.append((e.title, _local(e.recorded_at).strftime("%Y-%m-%d %H:%M")))
             continue
         new_at = span.start
         if (
@@ -85,7 +92,7 @@ def main() -> int:
             and e.occurred_at == new_at
         ):
             continue
-        changes.append((e.title, e.recorded_at.strftime("%Y-%m-%d %H:%M"), hint, _show(e),
+        changes.append((e.title, _local(e.recorded_at).strftime("%Y-%m-%d %H:%M"), hint, _show(e),
                         f"{_fmt(span.start)} ~ {_fmt(span.end)} ({span.precision})"))
         if args.apply:
             store.update(

@@ -12,7 +12,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import uuid
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import AsyncIterator
 
@@ -30,10 +30,13 @@ def _local_tz():
 
 
 def _iso(dt: datetime) -> str:
-    # naive 视为本地时区，用 replace 而非 astimezone：避免 datetime.min/max 边界溢出
+    """统一按 UTC 存储：跨时区写入的时间才能用字符串比较排序/过滤。
+
+    naive 视为本地时区，先 replace 再转换（avoid datetime.min/max 溢出）。
+    """
     if dt.tzinfo is None:
         dt = dt.replace(tzinfo=_local_tz())
-    return dt.isoformat(timespec="microseconds")
+    return dt.astimezone(timezone.utc).isoformat(timespec="microseconds")
 
 
 def _parse(value: str) -> datetime:

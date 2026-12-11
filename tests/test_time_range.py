@@ -10,6 +10,7 @@ from datetime import datetime
 from assistant.models import EventDraft
 from assistant.recall import (
     SQLiteEventStore,
+    app_tz,
     extract_time_hint,
     resolve_range,
     save_drafts,
@@ -63,8 +64,11 @@ def test_save_drafts_writes_range(tmp_path):
     assert len(saved) == 1
     e = store.get(saved[0].id)
     assert e.occurred_precision == "season"
-    assert e.occurred_start.month == 6
-    assert e.occurred_end.month == 8
+    # 库里按 UTC 存，按应用时区（默认北京）还原挂钟字段
+    start = e.occurred_start.astimezone(app_tz())
+    end = e.occurred_end.astimezone(app_tz())
+    assert start.month == 6
+    assert end.month == 8
     assert e.occurred_at == e.occurred_start  # 锚点 = 区间起点
 
 
@@ -78,8 +82,8 @@ def test_unknown_hint_anchors_to_now_without_fake_range(tmp_path):
     e = store.get(saved[0].id)
     assert e.occurred_precision == "unknown"
     assert e.occurred_start is None and e.occurred_end is None
-    # 锚点退化为记录时刻，但不伪造区间（库读出带时区，按挂钟字段比对）
-    assert e.occurred_at.replace(tzinfo=None) == NOW
+    # 锚点退化为记录时刻（库里按 UTC 存，比对绝对时刻而非挂钟字段）
+    assert e.occurred_at.astimezone().replace(tzinfo=None) == NOW
 
 
 def test_old_rows_backfilled_and_preserved(tmp_path):
@@ -152,3 +156,17 @@ def test_extract_time_hint_from_text():
     assert extract_time_hint("今天中午吃了东北乡") == "今天中午"
     assert extract_time_hint("昨天下午去超市买东西") == "昨天下午"
     assert extract_time_hint("买了华为手机寄给妈妈") == ""
+
+
+def test_day_window_uses_app_timezone():
+    """库里 recorded_at 常是 UTC（服务器系统时区），日界必须按 Asia/Shanghai 算。"""
+    from datetime import timedelta, timezone
+
+    from assistant.recall import app_tz
+
+    base = datetime(2026, 12, 10, 6, 45, tzinfo=timezone.utc).astimezone(app_tz())
+    span = resolve_range("昨天", base)
+    assert span.start.utcoffset() == timedelta(hours=8)
+    # UTC 12-10 06:45 = 北京 12-10 14:45，"昨天"应是北京 12-09 整天
+    assert span.start.date().isoformat() == "2026-12-09"
+    assert span.start.hour == 0 and span.start.utcoffset().total_seconds() == 8 * 3600

@@ -15,10 +15,12 @@ Conversation.run_turn() 调 save_drafts() 落库。
 from __future__ import annotations
 
 import calendar
+import os
 import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Literal
+from zoneinfo import ZoneInfo
 
 from assistant.models import Event, EventDraft
 from assistant.recall.sqlite_store import SQLiteEventStore
@@ -95,6 +97,19 @@ def _season_window(year: int, season: str, tz) -> TimeRange:
     return TimeRange(start, end, "season")
 
 
+def app_tz():
+    """应用时区：默认 Asia/Shanghai，可用 ASSISTANT_TZ 覆盖。
+
+    服务器系统时区常是 UTC，直接用 datetime.now().astimezone() 会让「昨天/昨晚」
+    的日界落在 UTC 零点，和用户实际所在的日期差 8 小时。时间的"本地"含义必须以这里为准。
+    """
+    name = (os.getenv("ASSISTANT_TZ") or "Asia/Shanghai").strip()
+    try:
+        return ZoneInfo(name)
+    except Exception:  # 时区库缺失时退回系统时区，不阻断落库
+        return datetime.now().astimezone().tzinfo
+
+
 def _find_period(hint: str) -> tuple[str, int, int] | None:
     """识别"上午/中午/昨晚"这类时段词；同一句里有多个时按表顺序取最靠前的语义。"""
     for words, label, start_h, end_h in _PERIOD_TABLE:
@@ -126,7 +141,7 @@ def resolve_range(hint: str, now: datetime | None = None) -> TimeRange:
     按"尽量推断宽范围"处理：只要能认出年/季/月/周/日/时段中的任一级，就给出对应区间；
     完全认不出才标记为 unknown，绝不回退成"现在"而伪造精确度。
     """
-    base = now or datetime.now().astimezone()
+    base = now or datetime.now(app_tz())
     hint = (hint or "").strip()
     if not hint:
         return TimeRange(None, None, "unknown")
@@ -223,7 +238,7 @@ def resolve_range(hint: str, now: datetime | None = None) -> TimeRange:
 
 def resolve_when(hint: str, now: datetime | None = None) -> datetime:
     """兼容旧接口：返回区间起点；未知时返回 now。新代码请用 resolve_range。"""
-    base = now or datetime.now().astimezone()
+    base = now or datetime.now(app_tz())
     span = resolve_range(hint, base)
     return span.start or base
 
@@ -256,7 +271,8 @@ def save_drafts(
 
     空标题与重复标题自动跳过；整体异常由调用方兜底。
     """
-    base = now or datetime.now().astimezone()
+    # 不传 now 时用应用时区取当前时刻：服务器 UTC 时区下「今天」才不会算错
+    base = now or datetime.now(app_tz())
     saved: list[Event] = []
     for draft in drafts:
         if not draft.title or not draft.title.strip():
