@@ -45,7 +45,8 @@ def test_resolve_when_relative():
     assert resolve_when("昨天", now).date().isoformat() == "2026-11-19"
     assert resolve_when("前天", now).date().isoformat() == "2026-11-18"
     assert resolve_when("3天前", now).date().isoformat() == "2026-11-17"
-    assert resolve_when("今天", now) == now
+    assert resolve_when("今天", now).date().isoformat() == "2026-11-20"
+    assert resolve_when("刚刚", now) == now
     assert resolve_when("", now) == now
 
 

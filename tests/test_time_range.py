@@ -8,7 +8,12 @@ from __future__ import annotations
 from datetime import datetime
 
 from assistant.models import EventDraft
-from assistant.recall import SQLiteEventStore, resolve_range, save_drafts
+from assistant.recall import (
+    SQLiteEventStore,
+    extract_time_hint,
+    resolve_range,
+    save_drafts,
+)
 
 NOW = datetime(2026, 12, 11, 15, 34)
 
@@ -111,3 +116,39 @@ def test_old_rows_backfilled_and_preserved(tmp_path):
     assert got.occurred_start == got.occurred_at
     assert got.occurred_end == got.occurred_at
     assert got.occurred_precision == "minute"
+
+
+# ---------- 时段词：只有"哪个半天"时收窄到小时级 ----------
+
+def test_last_night_narrows_to_evening():
+    span = resolve_range("昨晚", NOW)
+    assert span.precision == "hour"
+    assert span.start.date().isoformat() == "2026-12-10"
+    assert (span.start.hour, span.end.hour) == (18, 23)
+    assert span.end > span.start
+
+
+def test_today_noon_and_period_only():
+    span = resolve_range("今天中午", NOW)
+    assert span.precision == "hour"
+    assert span.start.date().isoformat() == "2026-12-11"
+    assert (span.start.hour, span.end.hour) == (12, 13)
+
+    # 只给时段、没给日期：下午已开始（15:34）→ 算今天
+    assert resolve_range("下午", NOW).start.date().isoformat() == "2026-12-11"
+    # 晚上还没到（18:00 > 15:34）→ 算昨天，避免记到未来
+    assert resolve_range("晚上", NOW).start.date().isoformat() == "2026-12-10"
+
+
+def test_month_day_not_swallowed_by_month():
+    """'3月5日' 必须解析成那天，而不是整月（旧实现会走 X月 分支）。"""
+    span = resolve_range("3月5日", NOW)
+    assert span.precision == "day"
+    assert span.start.date().isoformat() == "2026-03-05"
+
+
+def test_extract_time_hint_from_text():
+    assert extract_time_hint("昨晚打篮球") == "昨晚"
+    assert extract_time_hint("今天中午吃了东北乡") == "今天中午"
+    assert extract_time_hint("昨天下午去超市买东西") == "昨天下午"
+    assert extract_time_hint("买了华为手机寄给妈妈") == ""

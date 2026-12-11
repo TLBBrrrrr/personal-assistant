@@ -27,9 +27,24 @@ export function relativeTime(iso: string): string {
 /**
  * 按事件时间的精度友好展示。
  * 后端 occurred_start/end 是发生区间，precision 标明可信到哪一级：
- * minute 显示到时分，day 只显示日期，week/month/season/year 显示区间，unknown 显示「时间不详」。
+ * minute 显示到时分，hour 显示到时段（如「12月10日 晚上」），day 只显示日期，
+ * week/month/season/year 显示区间，unknown 显示「时间不详」。
  * 区间在跨月时补上月份，避免只显示日造成歧义。
  */
+/**
+ * 时段名：hour 精度的区间起点落在哪个半天，直接按小时段推出来。
+ */
+export function periodLabel(d: Date): string {
+  const h = d.getHours()
+  if (h < 5) return '凌晨'
+  if (h < 9) return '早上'
+  if (h < 12) return '上午'
+  if (h < 14) return '中午'
+  if (h < 18) return '下午'
+  if (h < 20) return '傍晚'
+  return '晚上'
+}
+
 export function formatEventTime(e: {
   occurred_at: string
   occurred_start: string | null
@@ -46,6 +61,7 @@ export function formatEventTime(e: {
     const hm = start.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false })
     return `${md(start)} ${hm}`
   }
+  if (precision === 'hour') return `${md(start)} ${periodLabel(start)}`
   if (precision === 'day') return md(start)
   if (precision === 'year') return `${start.getFullYear()}年`
 

@@ -4,7 +4,13 @@ from .store import EventStore
 from .sqlite_store import SQLiteEventStore
 from assistant.models import Event, EventDraft
 
-from .extractor import TimeRange, resolve_range, resolve_when, save_drafts
+from .extractor import (
+    TimeRange,
+    extract_time_hint,
+    resolve_range,
+    resolve_when,
+    save_drafts,
+)
 
 __all__ = [
     "EventStore",
@@ -12,6 +18,7 @@ __all__ = [
     "Event",
     "EventDraft",
     "TimeRange",
+    "extract_time_hint",
     "resolve_range",
     "resolve_when",
     "save_drafts",
