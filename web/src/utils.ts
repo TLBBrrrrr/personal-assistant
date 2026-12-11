@@ -24,6 +24,46 @@ export function relativeTime(iso: string): string {
   return new Date(iso).toLocaleDateString('zh-CN', { month: 'short', day: 'numeric' })
 }
 
+/**
+ * 按事件时间的精度友好展示。
+ * 后端 occurred_start/end 是发生区间，precision 标明可信到哪一级：
+ * minute 显示到时分，day 只显示日期，week/month/season/year 显示区间，unknown 显示「时间不详」。
+ * 区间在跨月时补上月份，避免只显示日造成歧义。
+ */
+export function formatEventTime(e: {
+  occurred_at: string
+  occurred_start: string | null
+  occurred_end: string | null
+  occurred_precision: string
+}): string {
+  const precision = e.occurred_precision
+  if (precision === 'unknown' || !e.occurred_start) return '时间不详'
+  const start = new Date(e.occurred_start)
+  if (Number.isNaN(start.getTime())) return '时间不详'
+  const md = (d: Date) => `${d.getMonth() + 1}月${d.getDate()}日`
+
+  if (precision === 'minute') {
+    const hm = start.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false })
+    return `${md(start)} ${hm}`
+  }
+  if (precision === 'day') return md(start)
+  if (precision === 'year') return `${start.getFullYear()}年`
+
+  const end = e.occurred_end ? new Date(e.occurred_end) : start
+  const endValid = !Number.isNaN(end.getTime())
+  if (precision === 'week') {
+    return endValid && start.getMonth() !== end.getMonth()
+      ? `${md(start)} – ${md(end)}`
+      : `${md(start)} 那周`
+  }
+  if (precision === 'month') return `${start.getFullYear()}年${start.getMonth() + 1}月`
+  if (precision === 'season') {
+    const season = ['冬', '春', '夏', '秋'][Math.floor(((start.getMonth() + 1) % 12) / 3)]
+    return `${start.getFullYear()}年${season}季`
+  }
+  return md(start)
+}
+
 export function greeting(): string {
   const h = new Date().getHours()
   if (h < 6) return '夜深了'

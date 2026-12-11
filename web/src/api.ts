@@ -114,6 +114,9 @@ function mockBootstrap(): BootstrapData {
         mood: '充实',
         importance: 0.8,
         occurred_at: iso(0),
+        occurred_start: iso(0),
+        occurred_end: iso(0),
+        occurred_precision: 'day',
       },
       {
         id: 'm2',
@@ -124,6 +127,9 @@ function mockBootstrap(): BootstrapData {
         mood: '愉快',
         importance: 0.6,
         occurred_at: iso(1),
+        occurred_start: iso(1),
+        occurred_end: iso(1),
+        occurred_precision: 'day',
       },
       {
         id: 'm3',
@@ -134,6 +140,9 @@ function mockBootstrap(): BootstrapData {
         mood: null,
         importance: 0.5,
         occurred_at: iso(3),
+        occurred_start: iso(3),
+        occurred_end: iso(3),
+        occurred_precision: 'day',
       },
     ],
     recommendations: [

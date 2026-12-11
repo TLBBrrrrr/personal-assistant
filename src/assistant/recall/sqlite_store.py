@@ -76,6 +76,21 @@ class SQLiteEventStore:
                 )
                 """
             )
+            # 向后兼容：旧库加列并回填，不修改原有 occurred_at
+            cols = {row[1] for row in conn.execute("PRAGMA table_info(events)").fetchall()}
+            if "occurred_start" not in cols:
+                conn.execute("ALTER TABLE events ADD COLUMN occurred_start TEXT")
+            if "occurred_end" not in cols:
+                conn.execute("ALTER TABLE events ADD COLUMN occurred_end TEXT")
+            if "occurred_precision" not in cols:
+                conn.execute(
+                    "ALTER TABLE events ADD COLUMN occurred_precision TEXT NOT NULL DEFAULT 'minute'"
+                )
+            conn.execute(
+                """UPDATE events SET occurred_start=occurred_at,
+                       occurred_end=occurred_at, occurred_precision='minute'
+                   WHERE occurred_start IS NULL"""
+            )
             conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_events_occurred ON events(occurred_at)"
             )
@@ -102,6 +117,12 @@ class SQLiteEventStore:
             data[key] = json.loads(data[key] or "[]")
         data["occurred_at"] = _parse(data["occurred_at"])
         data["recorded_at"] = _parse(data["recorded_at"])
+        for key in ("occurred_start", "occurred_end"):
+            if data.get(key):
+                data[key] = _parse(data[key])
+            else:
+                data[key] = None
+        data.setdefault("occurred_precision", "minute")
         return Event(**data)
 
     @staticmethod
@@ -110,6 +131,9 @@ class SQLiteEventStore:
             event.id,
             _iso(event.occurred_at),
             _iso(event.recorded_at),
+            _iso(event.occurred_start) if event.occurred_start else None,
+            _iso(event.occurred_end) if event.occurred_end else None,
+            event.occurred_precision,
             event.source,
             event.type,
             event.title,
@@ -138,10 +162,11 @@ class SQLiteEventStore:
         with self._connect() as conn:
             conn.execute(
                 """
-                INSERT INTO events (id, occurred_at, recorded_at, source, type, title,
+                INSERT INTO events (id, occurred_at, recorded_at, occurred_start,
+                                    occurred_end, occurred_precision, source, type, title,
                                     content, tags, entities, mood, importance,
                                     metric_refs, embedding_ref)
-                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                 """,
                 self._event_to_params(event),
             )
@@ -164,7 +189,8 @@ class SQLiteEventStore:
             return False
         allowed = {
             "title", "content", "type", "tags", "entities", "mood",
-            "importance", "occurred_at", "metric_refs", "source",
+            "importance", "occurred_at", "occurred_start", "occurred_end",
+            "occurred_precision", "metric_refs", "source",
         }
         for key, value in patch.items():
             if key in allowed:
@@ -172,7 +198,8 @@ class SQLiteEventStore:
         with self._connect() as conn:
             conn.execute(
                 """
-                UPDATE events SET occurred_at=?, recorded_at=?, source=?, type=?, title=?,
+                UPDATE events SET occurred_at=?, recorded_at=?, occurred_start=?,
+                    occurred_end=?, occurred_precision=?, source=?, type=?, title=?,
                     content=?, tags=?, entities=?, mood=?, importance=?, metric_refs=?,
                     embedding_ref=? WHERE id=?
                 """,
@@ -321,6 +348,63 @@ class SQLiteEventStore:
                 )
             }
         return {"total": total, "by_type": by_type, "by_mood": by_mood}
+
+    def append_detail(
+        self,
+        event_id: str,
+        content: str,
+        tags: list[str] | None = None,
+        entities: list[str] | None = None,
+        *,
+        occurred_start: datetime | None = None,
+        occurred_end: datetime | None = None,
+        recorded_at: datetime | None = None,
+    ) -> Event | None:
+        """把补充细节追加进已有事件（不新增行）。
+
+        - content：换行附在原正文后，带补充日期标记，原文保留
+        - tags/entities：去重合并
+        - 时间区间：用新的起止扩展原区间
+        - 返回更新后的事件；id 不存在返回 None
+        """
+        current = self.get(event_id)
+        if current is None:
+            return None
+        stamp = (recorded_at or _now()).strftime("%Y-%m-%d")
+        extra = (content or "").strip()
+        if extra:
+            current.content = f"{current.content}\n\n【{stamp} 补充】{extra}"
+        current.tags = list(dict.fromkeys([*current.tags, *(tags or [])]))
+        current.entities = list(dict.fromkeys([*current.entities, *(entities or [])]))
+        if occurred_start is not None:
+            current.occurred_start = min(
+                [d for d in (current.occurred_start, occurred_start) if d]
+            )
+            if occurred_end is not None and (
+                current.occurred_end is None or occurred_end > current.occurred_end
+            ):
+                current.occurred_end = occurred_end
+        current.recorded_at = recorded_at or _now()
+        with self._connect() as conn:
+            conn.execute(
+                """UPDATE events SET occurred_at=?, recorded_at=?, occurred_start=?,
+                    occurred_end=?, occurred_precision=?, source=?, type=?, title=?,
+                    content=?, tags=?, entities=?, mood=?, importance=?, metric_refs=?,
+                    embedding_ref=? WHERE id=?""",
+                self._event_to_params(current)[1:] + (event_id,),
+            )
+            if self._fts_ok:
+                conn.execute("DELETE FROM events_fts WHERE event_id=?", (event_id,))
+                self._fts_insert(conn, current)
+        return current
+
+    def all_events(self) -> list[Event]:
+        """全部事件，按发生时间倒序。供相似度比对使用（不走关键词过滤）。"""
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM events ORDER BY occurred_at DESC"
+            ).fetchall()
+        return [self._row_to_event(r) for r in rows]
 
     def similar_exists(self, title: str, within_hours: int = 24) -> bool:
         """简单去重：同标题在时间窗内已存在则视为重复。"""

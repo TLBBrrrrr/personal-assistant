@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import type { EventItem } from '../types'
-import { relativeTime, typeDot } from '../utils'
+import { formatEventTime, typeDot } from '../utils'
 import { deleteEvent, updateEvent } from '../api'
 
 const props = defineProps<{ events: EventItem[]; loading?: boolean }>()
@@ -152,7 +152,7 @@ async function remove(e: EventItem) {
           </div>
         </div>
         <div class="mt-2 flex items-center gap-2 pl-[18px]">
-          <span class="text-[11px] text-black/35 dark:text-white/35">{{ relativeTime(event.occurred_at) }}</span>
+          <span class="text-[11px] text-black/35 dark:text-white/35">{{ formatEventTime(event) }}</span>
           <span
             v-for="tag in event.tags.slice(0, 2)"
             :key="tag"

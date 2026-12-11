@@ -37,6 +37,9 @@ def events_payload(store: SQLiteEventStore, limit: int = 50) -> list[dict[str, A
             "mood": e.mood,
             "importance": e.importance,
             "occurred_at": _iso(e.occurred_at),
+            "occurred_start": _iso(e.occurred_start) if e.occurred_start else None,
+            "occurred_end": _iso(e.occurred_end) if e.occurred_end else None,
+            "occurred_precision": e.occurred_precision,
         }
         for e in store.find(limit=limit)
     ]

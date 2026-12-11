@@ -307,9 +307,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             from datetime import datetime
 
             try:
-                patch["occurred_at"] = datetime.fromisoformat(patch["occurred_at"])
+                ts = datetime.fromisoformat(patch["occurred_at"])
             except ValueError:
                 raise HTTPException(status_code=400, detail="occurred_at 不是合法 ISO 8601 时间")
+            # 手动改时间点：区间退化为该点，精度记为 minute，保持三项一致
+            patch["occurred_at"] = ts
+            patch["occurred_start"] = ts
+            patch["occurred_end"] = ts
+            patch["occurred_precision"] = "minute"
         if "tags" in patch:
             patch["tags"] = [str(t).strip() for t in patch["tags"] if str(t).strip()][:20]
         ok = store.update(event_id, patch)

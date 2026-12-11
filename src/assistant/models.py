@@ -40,8 +40,11 @@ class Event(BaseModel):
     """主观生活事件与感受（存 EventStore）。"""
 
     id: str
-    occurred_at: datetime
+    occurred_at: datetime             # 排序/检索锚点：区间的起点（未知时为记录时刻）
     recorded_at: datetime
+    occurred_start: datetime | None = None   # 发生时间区间起点
+    occurred_end: datetime | None = None     # 发生时间区间终点（含）
+    occurred_precision: str = "minute"       # minute|day|week|month|season|year|unknown
     source: str = "dialogue"          # dialogue | manual | digest | system
     type: str = "experience"          # experience | feeling | note | decision | milestone | summary
     title: str

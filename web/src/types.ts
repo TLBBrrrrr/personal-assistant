@@ -9,6 +9,9 @@ export interface EventItem {
   mood: string | null
   importance: number
   occurred_at: string
+  occurred_start: string | null
+  occurred_end: string | null
+  occurred_precision: 'minute' | 'day' | 'week' | 'month' | 'season' | 'year' | 'unknown'
 }
 
 export interface Recommendation {

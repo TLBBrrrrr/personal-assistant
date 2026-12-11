@@ -1,7 +1,7 @@
-"""Phase 1B 测试：EventStore 持久化、时间解析、记录 hook、recall 工具。
+"""Phase 1B 测试：EventStore 持久化、时间解析、recall 工具。
 
-全程离线：不消耗模型额度。抽取判定用直接构造 Event 验证落库链路，
-模型结构化输出能力另由 extractor 的 TestModel 冒烟测试覆盖。
+全程离线：不消耗模型额度。单次结构化输出的落库链路由
+tests/test_single_call_record.py 覆盖。
 """
 
 from __future__ import annotations
@@ -12,7 +12,6 @@ import pytest
 
 from assistant.models import Event
 from assistant.recall import SQLiteEventStore, resolve_when
-from assistant.recall.extractor import StaticEventExtractor, ExtractionResult
 from assistant.recall.tools import register_recall_tools
 from assistant.tools import ToolRegistry
 
@@ -120,15 +119,7 @@ def test_persistence_across_reopen(tmp_path):
     assert found[0].title == "跨会话保留的事件"
 
 
-# ---------- 记录 hook ----------
-def test_static_extractor_records(store):
-    extractor = StaticEventExtractor(store)
-    events = extractor.extract("昨天去爬山了，特别开心")
-    assert len(events) == 1
-    assert store.count() == 1
-    assert store.find("爬山")
-
-
+# ---------- recall 工具 ----------
 def test_recall_tools_registered(store):
     registry = ToolRegistry()
     register_recall_tools(registry, store)
@@ -145,14 +136,3 @@ def test_recall_tools_registered(store):
     assert "看了一场电影" in topic
     stats = registry.invoke("recall_stats")
     assert "1 条事件" in stats
-
-
-# ---------- 抽取器结构化输出冒烟 ----------
-def test_extractor_structured_output_with_test_model():
-    """验证结构化输出管线在 TestModel 下可运行（不校验语义，只校验类型）。"""
-    from pydantic_ai import Agent
-    from pydantic_ai.models.test import TestModel
-
-    agent = Agent(TestModel(), output_type=ExtractionResult, instructions="test")
-    result = agent.run_sync("你好")
-    assert isinstance(result.output, ExtractionResult)

@@ -14,20 +14,21 @@ Phase 0 的对话历史只在内存里，进程退出即丢失。Phase 1B 让"�
 | 文件 | 作用 |
 |---|---|
 | `recall/sqlite_store.py` | `SQLiteEventStore`：events 表 + FTS5 全文索引，CRUD / 关键词 / 主题 / 时间线 / 统计 / 去重；同时保留 async 方法兼容既有 Protocol |
-| `recall/extractor.py` | `ModelEventExtractor`：结构化输出抽取 + 保守判定 + 相对时间解析 + 去重 + 异常吞掉；`StaticEventExtractor` 供测试 |
+| `recall/extractor.py` | `resolve_range()` 区间+精度解析 + `resolve_when()` 兼容包装 + `save_drafts()` 去重落库 |
 | `recall/tools.py` | 4 个工具注册进 Agent：`recall_search` / `recall_topic` / `recall_timeline` / `recall_stats`，含"昨天/上周/上个月/N天"时间窗解析 |
-| `core/hooks.py` | 新增 `make_record_hook()` 工厂，把抽取器接成 post-turn hook，`loop.py` 一行未改 |
+| `core/loop.py` | `Conversation.run_turn()` 一次模型调用得到 `TurnOutput(reply, events)`，reply 返回、events 落库 |
 | `config.py` | 新增 `auto_record`、`events_db` 开关 |
-| `cli.py` | 组装 store / extractor / recall 工具 / 记录 hook |
-| `tests/test_phase1b.py` | 11 项新测试（累计 20 项） |
+| `cli.py` | 组装 store / recall 工具，并开启 `auto_record` |
+| `tests/test_phase1b.py` | 9 项存储/解析/工具测试；结构化落库链路另见 `tests/test_single_call_record.py` |
 
 ## 关键设计落地
 
 - **保守判定**：系统提示词明确区分"值得记"（经历/感受/决定/计划/带时空人物的事实）和"不记"（寒暄/知识问答/指令）。实测"你好"不产生事件，两件真事各记 1 条。
-- **结构化输出**：用 PydanticAI 的 `output_type=ExtractionResult`，模型直接吐 `EventDraft` 列表，Pydantic 校验，不解析自由文本。
-- **时间解析**：`resolve_when()` 把"昨天/前天/上周六/3天前/X月X日"解析为 `occurred_at`，以当前时间为参考。
+- **结构化输出**：主 Agent 用 `output_type=TurnOutput`，一次调用同时产出 `reply` 与 `events`，模型明确知道自己记了什么；Pydantic 校验，不解析自由文本。
+- **时间分两个概念**：`recorded_at` = 说话当下，`occurred_*` = 事情发生时间，永久分开。
+- **发生时间存区间+精度**：`resolve_range()` 输出 `(start, end, precision)`，精度分级 minute/day/week/month/season/year/unknown；能认出任一级就给宽区间，认不出标 unknown（前端显示"时间不详"），不伪造精确度。`occurred_at` = 区间起点锚点，兼容检索/排序/去重。
 - **去重**：同标题在 24h 内已存在则跳过，避免同一件事记多次。
-- **失败隔离**：抽取器内部吞掉所有异常，post-turn hook 再包一层兜底——模型出错绝不影响主对话。
+- **失败隔离**：落库失败由 `Conversation.run_turn()` 捕获，只记一条备注，绝不影响主对话 reply。
 - **中文检索**：FTS5 的 unicode61 对中文分词弱，因此以 LIKE 为主、FTS5 为辅，两路结果合并去重。
 
 ## 端到端验证（真实模型 hy4-flash）
