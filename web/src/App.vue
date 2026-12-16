@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { onMounted, onUnmounted, ref } from 'vue'
 import { checkSession, fetchBootstrap, logout, makeSessionId, sendChat } from './api'
 import type { BootstrapData, ChatMessage, EventItem } from './types'
 import { greeting, uid } from './utils'
@@ -19,9 +19,28 @@ const bootLoading = ref(true)
 const messages = ref<ChatMessage[]>([])
 const sending = ref(false)
 const error = ref('')
-const showHistory = ref(false) // 移动端抽屉
+const showHistory = ref(false) // 手机端抽屉
 const showInsights = ref(false)
 const chatScroll = ref<HTMLElement | null>(null)
+// 左侧档案栏常驻开关：默认常驻，用户选择写入 localStorage，跨刷新保持
+const LEFT_PIN_KEY = 'pa.leftSidebarPinned'
+const leftPinned = ref(localStorage.getItem(LEFT_PIN_KEY) !== '0')
+const isPhone = ref(false) // <768px 时侧栏只能做抽屉（避免挤扁对话区）
+let phoneMq: MediaQueryList | null = null
+
+function syncPhone() {
+  isPhone.value = phoneMq?.matches ?? false
+  if (!isPhone.value) showHistory.value = false // 离开手机宽度时收掉抽屉，避免残留遮罩
+}
+
+function toggleLeft() {
+  if (isPhone.value) {
+    showHistory.value = !showHistory.value
+    return
+  }
+  leftPinned.value = !leftPinned.value
+  localStorage.setItem(LEFT_PIN_KEY, leftPinned.value ? '1' : '0')
+}
 
 const suggestions = [
   { icon: '📝', text: '帮我记一件事：明天下午三点开会' },
@@ -91,9 +110,16 @@ async function handleLogout() {
 }
 
 onMounted(async () => {
+  phoneMq = window.matchMedia('(max-width: 767px)')
+  syncPhone()
+  phoneMq.addEventListener('change', syncPhone)
   authed.value = await checkSession()
   authChecking.value = false
   if (authed.value) await loadBoot()
+})
+
+onUnmounted(() => {
+  phoneMq?.removeEventListener('change', syncPhone)
 })
 </script>
 
@@ -112,11 +138,16 @@ onMounted(async () => {
     <header class="glass z-20 flex h-14 shrink-0 items-center justify-between border-b border-black/5 px-4 dark:border-white/5 md:px-6">
       <div class="flex items-center gap-3">
         <button
-          @click="showHistory = !showHistory"
-          class="flex h-8 w-8 items-center justify-center rounded-lg hover:bg-black/5 dark:hover:bg-white/10 lg:hidden"
-          aria-label="历史记录"
+          @click="toggleLeft"
+          class="flex h-8 w-8 items-center justify-center rounded-lg hover:bg-black/5 dark:hover:bg-white/10"
+          :class="!isPhone && leftPinned ? 'text-[#007aff]' : 'text-black/55 dark:text-white/60'"
+          :aria-label="!isPhone && leftPinned ? '收起事件档案栏' : '常驻显示事件档案栏'"
+          :title="!isPhone && leftPinned ? '收起事件档案栏' : '常驻显示事件档案栏'"
         >
-          <svg viewBox="0 0 24 24" class="h-5 w-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h16" /></svg>
+          <svg viewBox="0 0 24 24" class="h-5 w-5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3" y="4" width="18" height="16" rx="2" />
+            <path d="M9 4v16" />
+          </svg>
         </button>
         <div class="flex h-8 w-8 items-center justify-center rounded-[10px] bg-gradient-to-br from-[#007aff] to-[#5e5ce6] text-white shadow-sm">
           <svg viewBox="0 0 24 24" class="h-[19px] w-[19px]" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
@@ -153,10 +184,12 @@ onMounted(async () => {
 
     <!-- 主体 -->
     <div class="relative flex min-h-0 flex-1">
-      <!-- 左侧：事件档案 -->
+      <!-- 左侧：事件档案（桌面按按钮常驻/收起；手机端为抽屉） -->
       <aside
-        class="glass w-[290px] shrink-0 border-r border-black/5 p-4 dark:border-white/5 max-lg:absolute max-lg:inset-y-0 max-lg:left-0 max-lg:z-30 max-lg:w-[300px] max-lg:transition-transform"
-        :class="showHistory ? 'max-lg:translate-x-0' : 'max-lg:-translate-x-full'"
+        class="glass w-[290px] shrink-0 border-r border-black/5 p-4 dark:border-white/5"
+        :class="isPhone
+          ? ['absolute inset-y-0 left-0 z-30 w-[300px] transition-transform', showHistory ? 'translate-x-0' : '-translate-x-full']
+          : [leftPinned ? 'relative' : 'hidden']"
       >
         <HistoryPanel :events="boot.events" :loading="bootLoading" @select="handleEventSelect" @changed="loadBoot" />
       </aside>
