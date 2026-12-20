@@ -8,7 +8,9 @@ import HistoryPanel from './components/HistoryPanel.vue'
 import InsightsPanel from './components/InsightsPanel.vue'
 import LoginView from './components/LoginView.vue'
 import MessageItem from './components/MessageItem.vue'
+import PoetryView from './components/PoetryView.vue'
 
+const view = ref<'chat' | 'poetry'>('chat')
 const authed = ref(false)
 const authChecking = ref(true)
 const sessionId = makeSessionId()
@@ -160,6 +162,19 @@ onUnmounted(() => {
         </div>
       </div>
       <div class="flex items-center gap-2">
+        <!-- 对话 / 诗词 切换 -->
+        <div class="flex items-center rounded-lg bg-black/[0.04] p-0.5 dark:bg-white/[0.06]">
+          <button
+            @click="view = 'chat'"
+            class="rounded-md px-2.5 py-1.5 text-[12px] transition-colors"
+            :class="view === 'chat' ? 'bg-white text-black/80 shadow-sm dark:bg-white/10 dark:text-white/85' : 'text-black/45 dark:text-white/45'"
+          >对话</button>
+          <button
+            @click="view = 'poetry'"
+            class="rounded-md px-2.5 py-1.5 text-[12px] transition-colors"
+            :class="view === 'poetry' ? 'bg-white text-black/80 shadow-sm dark:bg-white/10 dark:text-white/85' : 'text-black/45 dark:text-white/45'"
+          >诗词</button>
+        </div>
         <span class="hidden items-center gap-1.5 rounded-full bg-green-500/10 px-2.5 py-1 text-[11px] font-medium text-green-600 dark:text-green-400 sm:flex">
           <span class="h-1.5 w-1.5 rounded-full bg-green-500" />
           在线
@@ -195,7 +210,7 @@ onUnmounted(() => {
       </aside>
 
       <!-- 中间：对话 -->
-      <main class="flex min-w-0 flex-1 flex-col">
+      <main v-show="view === 'chat'" class="flex min-w-0 flex-1 flex-col">
         <div ref="chatScroll" class="min-h-0 flex-1 overflow-y-auto px-4 py-6 md:px-8">
           <div class="mx-auto max-w-[760px]">
             <!-- 欢迎态 -->
@@ -240,6 +255,11 @@ onUnmounted(() => {
             <p class="mt-2 text-center text-[10px] text-black/25 dark:text-white/25">回复由 AI 生成，重要信息请核对</p>
           </div>
         </div>
+      </main>
+
+      <!-- 中间：诗词 -->
+      <main v-show="view === 'poetry'" class="flex min-w-0 flex-1 flex-col">
+        <PoetryView />
       </main>
 
       <!-- 右侧：推荐 -->

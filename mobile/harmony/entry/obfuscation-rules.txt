@@ -1,0 +1,5 @@
+# 混淆规则（release 用，当前未启用）
+-enable-property-obfuscation
+-enable-toplevel-obfuscation
+-enable-filename-obfuscation
+-enable-export-obfuscation

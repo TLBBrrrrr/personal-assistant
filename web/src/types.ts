@@ -55,3 +55,30 @@ export interface ChatResult {
   turn_count: number
   hook_notes: string[]
 }
+
+// ---------- 诗词模块 ----------
+export interface Poem {
+  id: string
+  title: string
+  author: string
+  dynasty: string
+  content: string
+  translation?: string
+  appreciation?: string
+  tags: string[]
+  favorited: boolean
+}
+
+export interface FeihuaLine {
+  id: string
+  title: string
+  author: string
+  dynasty: string
+  lines: string[]
+}
+
+export interface PoetryMeta {
+  authors: string[]
+  dynasties: string[]
+  total: number
+}

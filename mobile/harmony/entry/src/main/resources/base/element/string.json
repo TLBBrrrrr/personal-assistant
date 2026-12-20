@@ -1,0 +1,7 @@
+{
+  "string": [
+    { "name": "app_name", "value": "个人助理" },
+    { "name": "module_desc", "value": "个人助理手机客户端" },
+    { "name": "EntryAbility_desc", "value": "个人助理" }
+  ]
+}

@@ -1,4 +1,4 @@
-import type { BootstrapData, ChatResult } from './types'
+import type { BootstrapData, ChatResult, FeihuaLine, Poem, PoetryMeta } from './types'
 import { uid } from './utils'
 
 const BASE = '/api'
@@ -76,6 +76,46 @@ export async function sendChat(
     throw new Error(await errorDetail(res, `请求失败（${res.status}）`))
   }
   return (await res.json()) as ChatResult
+}
+
+// ---------- 诗词模块 ----------
+export async function poetryDaily(): Promise<Poem> {
+  const res = await request('/web/poetry/daily')
+  if (!res.ok) throw new Error(await errorDetail(res, '加载每日诗词失败'))
+  return (await res.json()) as Poem
+}
+
+export async function poetrySearch(q: string, author: string, dynasty: string): Promise<Poem[]> {
+  const params = new URLSearchParams({ q, author, dynasty })
+  const res = await request(`/web/poetry/search?${params.toString()}`)
+  if (!res.ok) throw new Error(await errorDetail(res, '检索失败'))
+  return (await res.json()).items as Poem[]
+}
+
+export async function poetryFeihualing(char: string): Promise<FeihuaLine[]> {
+  const res = await request(`/web/poetry/feihualing?char=${encodeURIComponent(char)}`)
+  if (!res.ok) throw new Error(await errorDetail(res, '飞花令失败'))
+  return (await res.json()).items as FeihuaLine[]
+}
+
+export async function poetryFavorites(): Promise<Poem[]> {
+  const res = await request('/web/poetry/favorites')
+  if (!res.ok) throw new Error(await errorDetail(res, '加载收藏失败'))
+  return (await res.json()).items as Poem[]
+}
+
+export async function poetryMeta(): Promise<PoetryMeta> {
+  const res = await request('/web/poetry/meta')
+  if (!res.ok) throw new Error(await errorDetail(res, '加载筛选项失败'))
+  return (await res.json()) as PoetryMeta
+}
+
+export async function poetryFavorite(id: string): Promise<void> {
+  await request(`/web/poetry/${encodeURIComponent(id)}/favorite`, { method: 'POST' })
+}
+
+export async function poetryUnfavorite(id: string): Promise<void> {
+  await request(`/web/poetry/${encodeURIComponent(id)}/favorite`, { method: 'DELETE' })
 }
 
 /** 编辑事件档案的部分字段。 */

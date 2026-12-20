@@ -31,6 +31,7 @@ from pydantic import BaseModel, Field
 from assistant.config import Settings
 from assistant.core import Conversation, build_agent, log_turn_hook
 from assistant.metrics.sqlite_store import SQLiteMetricStore
+from assistant.poetry import PoetryService, PoetryStore
 from assistant.providers import ModelProvider, build_provider
 from assistant.recall import SQLiteEventStore
 from assistant.recall.tools import register_recall_tools
@@ -171,6 +172,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     registry = build_default_registry()
     store = SQLiteEventStore(settings.data_dir / settings.events_db)
     metric_store = SQLiteMetricStore(settings.data_dir / settings.metrics_db)
+    poetry_service = PoetryService(PoetryStore(settings.data_dir / "poetry.db"))
     register_recall_tools(registry, store)
     sessions = SessionStore(settings, provider, registry, store)
 
@@ -327,6 +329,54 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         """删除事件档案。"""
         if not store.delete(event_id):
             raise HTTPException(status_code=404, detail="事件不存在")
+        return {"ok": True}
+
+    # ---------- 诗词模块（需登录） ----------
+    @app.get("/web/poetry/daily", dependencies=[Depends(require_web_session)])
+    def poetry_daily() -> dict:
+        """每日一首：按日期确定性选择，同一天全终端一致。"""
+        return poetry_service.daily()
+
+    @app.get("/web/poetry/search", dependencies=[Depends(require_web_session)])
+    def poetry_search(q: str = "", author: str = "", dynasty: str = "") -> dict:
+        """按关键词/作者/朝代检索。"""
+        return {"items": poetry_service.search(q=q, author=author, dynasty=dynasty)}
+
+    @app.get("/web/poetry/feihualing", dependencies=[Depends(require_web_session)])
+    def poetry_feihualing(char: str = "") -> dict:
+        """飞花令：找出含指定字的诗句。"""
+        return {"items": poetry_service.feihualing(char)}
+
+    @app.get("/web/poetry/favorites", dependencies=[Depends(require_web_session)])
+    def poetry_favorites() -> dict:
+        """收藏列表。"""
+        return {"items": poetry_service.favorites()}
+
+    @app.get("/web/poetry/meta", dependencies=[Depends(require_web_session)])
+    def poetry_meta() -> dict:
+        """筛选项：作者列表、朝代列表、总数。"""
+        return {
+            "authors": poetry_service.authors(),
+            "dynasties": poetry_service.dynasties(),
+            "total": len(poetry_service._by_id),
+        }
+
+    @app.get("/web/poetry/{poem_id}", dependencies=[Depends(require_web_session)])
+    def poetry_get(poem_id: str) -> dict:
+        p = poetry_service.get(poem_id)
+        if p is None:
+            raise HTTPException(status_code=404, detail="诗词不存在")
+        return p
+
+    @app.post("/web/poetry/{poem_id}/favorite", dependencies=[Depends(require_web_session)])
+    def poetry_favorite(poem_id: str) -> dict:
+        if not poetry_service.favorite(poem_id):
+            raise HTTPException(status_code=404, detail="诗词不存在")
+        return {"ok": True}
+
+    @app.delete("/web/poetry/{poem_id}/favorite", dependencies=[Depends(require_web_session)])
+    def poetry_unfavorite(poem_id: str) -> dict:
+        poetry_service.unfavorite(poem_id)
         return {"ok": True}
 
     # ---------- 同源静态托管（前端） ----------
