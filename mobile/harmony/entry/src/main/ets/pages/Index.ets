@@ -20,7 +20,7 @@ struct Index {
     Column() {
       if (this.checking) {
         Column() {
-          Spinner().width(40).height(40)
+          LoadingProgress().width(40).height(40)
           Text('正在连接…').fontSize(14).fontColor('#888').margin({ top: 12 })
         }
         .width('100%').height('100%')

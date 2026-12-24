@@ -72,7 +72,7 @@ export struct EventsPage {
 
       if (this.loading) {
         Column() {
-          Spinner().width(36).height(36)
+          LoadingProgress().width(36).height(36)
         }
         .width('100%').layoutWeight(1).justifyContent(FlexAlign.Center)
       } else if (this.error.length > 0) {

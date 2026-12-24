@@ -3,6 +3,11 @@ import { BusinessError } from '@kit.BasicServicesKit';
 import { AppConfig } from '../common/AppConfig';
 import { BootstrapData, ChatResult, SessionState, Poem, FeihuaLine, PoetryMeta } from '../model/Types';
 
+/** 列表型响应统一包一层，避免直接对 JSON.parse 的 Object 做属性访问。 */
+interface ItemsResponse<T> {
+  items: T[];
+}
+
 /**
  * 后端 API 客户端。
  * - 所有请求统一加 /api 前缀（后端中间件会剥离）。
@@ -100,18 +105,18 @@ export class ApiClient {
 
   static async poetrySearch(q: string, author: string, dynasty: string): Promise<Poem[]> {
     const params = `q=${encodeURIComponent(q)}&author=${encodeURIComponent(author)}&dynasty=${encodeURIComponent(dynasty)}`;
-    const data = JSON.parse(await ApiClient.request(`/web/poetry/search?${params}`, http.RequestMethod.GET));
-    return data.items as Poem[];
+    const data = JSON.parse(await ApiClient.request(`/web/poetry/search?${params}`, http.RequestMethod.GET)) as ItemsResponse<Poem>;
+    return data.items;
   }
 
   static async poetryFeihualing(char: string): Promise<FeihuaLine[]> {
-    const data = JSON.parse(await ApiClient.request(`/web/poetry/feihualing?char=${encodeURIComponent(char)}`, http.RequestMethod.GET));
-    return data.items as FeihuaLine[];
+    const data = JSON.parse(await ApiClient.request(`/web/poetry/feihualing?char=${encodeURIComponent(char)}`, http.RequestMethod.GET)) as ItemsResponse<FeihuaLine>;
+    return data.items;
   }
 
   static async poetryFavorites(): Promise<Poem[]> {
-    const data = JSON.parse(await ApiClient.request('/web/poetry/favorites', http.RequestMethod.GET));
-    return data.items as Poem[];
+    const data = JSON.parse(await ApiClient.request('/web/poetry/favorites', http.RequestMethod.GET)) as ItemsResponse<Poem>;
+    return data.items;
   }
 
   static async poetryMeta(): Promise<PoetryMeta> {

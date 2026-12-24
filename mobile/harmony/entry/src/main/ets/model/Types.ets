@@ -31,14 +31,16 @@ export interface MetricSummary {
   date: string;
 }
 
+export interface BootstrapStats {
+  event_count: number;
+  metric_count: number;
+}
+
 export interface BootstrapData {
   events: EventItem[];
   recommendations: Recommendation[];
   metrics: MetricSummary[];
-  stats: {
-    event_count: number;
-    metric_count: number;
-  };
+  stats: BootstrapStats;
 }
 
 export interface ChatResult {

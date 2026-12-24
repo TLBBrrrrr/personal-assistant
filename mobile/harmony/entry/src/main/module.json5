@@ -36,13 +36,6 @@
         "name": "network_security_config",
         "resource": "$profile:network_config"
       }
-    ],
-    "deviceConfig": {
-      "default": {
-        "network": {
-          "cleartextTraffic": true
-        }
-      }
-    }
+    ]
   }
 }

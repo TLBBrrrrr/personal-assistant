@@ -15,7 +15,7 @@
 ### 2. 安装 DevEco Studio
 1. **只从官网下载**：https://developer.huawei.com/consumer/cn/deveco-studio/
    - 不要用第三方"加速版"，容易装到旧版或捆绑软件。
-2. 选最新版（当前 **26.0.0**，2026-08 发布，新项目推荐）。
+2. 选最新版（当前 **26.0.1.450**，2026-11 发布，API 26）。
 3. macOS 要求：系统 12 以上，建议 16G 内存、100G 可用空间。
 4. 首次启动会提示下载 HarmonyOS SDK（约 2–4GB），保持网络畅通，等它装完。
 5. 欢迎页点 **Diagnose** 跑一次环境诊断，全绿再继续。
@@ -51,6 +51,10 @@
 | 登录 | `POST /web/login` | 账号密码 |
 | 对话 | `POST /web/chat` | Cookie `pa_session` |
 | 事件档案 | `GET /web/bootstrap` | Cookie |
+| 诗词每日一首 | `GET /web/poetry/daily` | Cookie |
+| 诗词检索 | `GET /web/poetry/search` | Cookie |
+| 飞花令 | `GET /web/poetry/feihualing` | Cookie |
+| 收藏/取消 | `POST/DELETE /web/poetry/{id}/favorite` | Cookie |
 
 - 后端账号密码就是网页版那套（`ASSISTANT_WEB_USERNAME` / `ASSISTANT_WEB_PASSWORD`，默认 `rtt`）。
 
@@ -81,12 +85,30 @@ entry/src/main/ets/
 
 ---
 
+## 四·五、命令行编译验证（无需开 IDE）
+
+DevEco 自带工具链可直接编译出 HAP，用于快速验证代码：
+
+```bash
+APP=~/Applications/DevEco-Studio.app
+NODE="$APP/Contents/tools/node/bin/node"
+HVIGOR="$APP/Contents/tools/hvigor/bin/hvigorw.js"
+cd mobile/harmony
+DEVECO_SDK_HOME="$APP/Contents/sdk" "$NODE" "$HVIGOR" \
+  --mode module -p product=default assembleHap --no-daemon
+```
+
+成功会输出 `BUILD SUCCESSFUL`，产物在 `entry/build/default/outputs/default/entry-default-unsigned.hap`。
+未签名的 HAP 不能装真机，真机安装仍需 DevEco 配置自动签名后点运行。
+
+---
+
 ## 五、切换 HTTPS（正式使用前必做）
 
 1. 给服务器 `137.74.174.80` 绑一个域名，申请免费证书（Let's Encrypt），用 nginx 反代到 `127.0.0.1:8765`。
 2. 把 `AppConfig.serverBase` 改成 `https://你的域名`。
 3. 服务端设 `ASSISTANT_WEB_COOKIE_SECURE=true`（Cookie 只在 HTTPS 下携带）。
-4. 客户端关掉明文 HTTP：删除 `module.json5` 里的 `deviceConfig.network.cleartextTraffic` 和 `metadata.network_security_config`，或把 `network_config.json` 里的 `cleartext-traffic-permitted` 改成 `false`。
+4. 客户端关掉明文 HTTP：把 `entry/src/main/resources/base/profile/network_config.json` 里的 `cleartext-traffic-permitted` 改成 `false`（或删除 `module.json5` 里的 `metadata.network_security_config`）。
 
 ---
 
