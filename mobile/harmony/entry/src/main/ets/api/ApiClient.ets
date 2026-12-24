@@ -19,13 +19,67 @@ export class ApiClient {
     return 'harmony-' + Date.now().toString() + '-' + Math.floor(Math.random() * 1e6).toString();
   }
 
-  /** 从响应头里手动抓 pa_session。鸿蒙不像浏览器自动管理 Cookie。 */
-  private static extractCookie(header: Record<string, string>): void {
-    const raw = header['set-cookie'] ?? header['Set-Cookie'] ?? '';
-    if (typeof raw === 'string' && raw.length > 0) {
-      const match = raw.match(/pa_session=([^;]+)/);
-      if (match && match.length > 1) {
-        AppConfig.setToken(match[1]);
+  /** 从一段 Cookie / Set-Cookie 文本里提取 pa_session，找不到返回空串。 */
+  private static parseSessionFromText(text: string): string {
+    const match = text.match(/pa_session=([^;,\s]+)/);
+    return match !== null && match.length > 1 ? match[1] : '';
+  }
+
+  /** header['set-cookie'] 的值可能是 string，也可能是 string[]（鸿蒙会转成数组）。 */
+  private static parseSessionFromHeaderValue(value: Object): string {
+    const asStr = value as string;
+    if (typeof asStr === 'string') {
+      return ApiClient.parseSessionFromText(asStr);
+    }
+    const asArr = value as string[];
+    if (Array.isArray(asArr)) {
+      for (const item of asArr) {
+        const token = ApiClient.parseSessionFromText(item);
+        if (token.length > 0) {
+          return token;
+        }
+      }
+    }
+    return '';
+  }
+
+  /**
+   * 从响应里手动抓 pa_session。鸿蒙不像浏览器自动管理 Cookie。
+   * 优先用官方 resp.cookies（原始 Cookie 字符串）；再兜底 resp.header 的 set-cookie，
+   * 兼容 header 本身是 JSON 字符串或对象、set-cookie 是 string 或 string[] 的情况。
+   */
+  private static extractSession(resp: http.HttpResponse): void {
+    const rawCookies = resp.cookies;
+    if (typeof rawCookies === 'string' && rawCookies.length > 0) {
+      const token = ApiClient.parseSessionFromText(rawCookies);
+      if (token.length > 0) {
+        AppConfig.setToken(token);
+        return;
+      }
+    }
+
+    const hdr = resp.header;
+    let headerMap: Record<string, Object> = {};
+    const hdrStr = hdr as string;
+    if (typeof hdrStr === 'string') {
+      try {
+        headerMap = JSON.parse(hdrStr) as Record<string, Object>;
+      } catch (_e) {
+        headerMap = {};
+      }
+    } else if (hdr !== null && hdr !== undefined) {
+      headerMap = hdr as Record<string, Object>;
+    }
+
+    const keys: string[] = ['set-cookie', 'Set-Cookie', 'set-cookie2', 'Set-Cookie2'];
+    for (const key of keys) {
+      const val = headerMap[key];
+      if (val !== undefined && val !== null) {
+        const token = ApiClient.parseSessionFromHeaderValue(val);
+        if (token.length > 0) {
+          AppConfig.setToken(token);
+          return;
+        }
       }
     }
   }
@@ -55,7 +109,7 @@ export class ApiClient {
         readTimeout: 60000,
         expectDataType: http.HttpDataType.STRING
       });
-      ApiClient.extractCookie(resp.header as Record<string, string>);
+      ApiClient.extractSession(resp);
       const code = resp.responseCode;
       const text = typeof resp.result === 'string' ? resp.result : '';
       if (code < 200 || code >= 300) {
@@ -80,6 +134,9 @@ export class ApiClient {
   static async login(username: string, password: string): Promise<void> {
     await ApiClient.request('/web/login', http.RequestMethod.POST,
       JSON.stringify({ username: username, password: password }));
+    if (AppConfig.sessionToken.length === 0) {
+      throw new Error('登录未获取到会话凭证，请确认服务器地址正确后重试');
+    }
   }
 
   static async logout(): Promise<void> {

@@ -36,10 +36,11 @@ web/.vite/
 # 预览截图（不入库）
 web/preview*.png
 
-# 鸿蒙客户端（mobile/harmony/）构建缓存
+# 鸿蒙客户端（mobile/harmony/）构建缓存与本机签名凭据
 mobile/harmony/.hvigor/
 mobile/harmony/.idea/
 mobile/harmony/entry/build/
 mobile/harmony/entry/.preview/
 mobile/harmony/node_modules/
 mobile/harmony/oh_modules/
+mobile/harmony/.sign/

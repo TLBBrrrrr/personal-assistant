@@ -21,12 +21,12 @@
 5. 欢迎页点 **Diagnose** 跑一次环境诊断，全绿再继续。
 
 ### 3. 真机调试签名（最关键的一关）
-1. DevEco Studio 右上角登录你刚才注册的华为账号。
-2. File → Project Structure → Signing Configs，勾选 **Automatically generate signature**。
-3. 按提示在手机上开启"开发者模式"和"USB 调试"（Pura X Max / Mate X8 路径可能略有差异，一般在"设置 → 关于手机 → 连点版本号"）。
-4. 手机 USB 连到 Mac，DevEco 会注册设备 UDID 并生成调试证书。
+1. 手机开启"开发者模式"和"USB 调试"（一般在"设置 → 关于手机 → 连点版本号"开启开发者模式），USB 连到 Mac。顶部工具栏的"无设备"下拉应显示你的手机型号，DevEco 会自动注册设备 UDID。
+2. 先确保 Mac 系统时间与北京时间一致（不一致会导致签名失败）。
+3. 右上角点头像登录华为账号（也可用签名界面里的 **Sign In**）。
+4. 顶部菜单栏 **File → Project Structure... → Project → Signing Configs**，勾选 **Automatically generate signature**，点 **OK**，自动生成调试证书和 Profile。
 
-> 签名是新手卡得最久的一步。若报 "SDK 版本与设备系统版本不匹配"，把 `build-profile.json5` 里的 `compatibleSdkVersion` 改成和你手机系统一致的版本。
+> 签名是新手卡得最久的一步。若报 "SDK 版本与设备系统版本不匹配"，把 `build-profile.json5` 里的 `compatibleSdkVersion` / `targetSdkVersion` 改成和你手机系统一致的版本。
 
 ---
 
