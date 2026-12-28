@@ -8,6 +8,12 @@ interface ItemsResponse<T> {
   items: T[];
 }
 
+/** 原生客户端登录响应体（带 X-Client: native 时后端会附带 token）。 */
+interface LoginResult {
+  ok: boolean;
+  token?: string;
+}
+
 /**
  * 后端 API 客户端。
  * - 所有请求统一加 /api 前缀（后端中间件会剥离）。
@@ -90,12 +96,18 @@ export class ApiClient {
       : '';
   }
 
-  private static async request(path: string, method: http.RequestMethod, body?: string): Promise<string> {
+  private static async request(path: string, method: http.RequestMethod, body?: string, extraHeader?: Record<string, string>): Promise<string> {
     const url = `${AppConfig.serverBase}/api${path}`;
     const req = http.createHttp();
     const header: Record<string, string> = {
       'Content-Type': 'application/json'
     };
+    if (extraHeader !== undefined) {
+      const keys = Object.keys(extraHeader);
+      for (const k of keys) {
+        header[k] = extraHeader[k];
+      }
+    }
     const cookie = ApiClient.cookieHeader();
     if (cookie.length > 0) {
       header['Cookie'] = cookie;
@@ -132,10 +144,16 @@ export class ApiClient {
   }
 
   static async login(username: string, password: string): Promise<void> {
-    await ApiClient.request('/web/login', http.RequestMethod.POST,
-      JSON.stringify({ username: username, password: password }));
+    const text = await ApiClient.request('/web/login', http.RequestMethod.POST,
+      JSON.stringify({ username: username, password: password }),
+      { 'X-Client': 'native' });
+    const data = JSON.parse(text) as LoginResult;
+    // 优先用响应体里的 token（原生客户端最可靠），extractSession 作为兜底
+    if (data.token !== undefined && data.token.length > 0) {
+      AppConfig.setToken(data.token);
+    }
     if (AppConfig.sessionToken.length === 0) {
-      throw new Error('登录未获取到会话凭证，请确认服务器地址正确后重试');
+      throw new Error('登录未获取到会话凭证，请确认服务器已更新后重试');
     }
   }
 

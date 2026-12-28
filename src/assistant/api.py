@@ -69,6 +69,11 @@ class OkResponse(BaseModel):
     ok: bool
 
 
+class LoginResponse(BaseModel):
+    ok: bool
+    token: str | None = None
+
+
 class SessionResponse(BaseModel):
     authenticated: bool
 
@@ -266,14 +271,24 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             path="/",
         )
 
-    @app.post("/web/login", response_model=OkResponse)
-    def web_login(req: LoginRequest, response: Response) -> OkResponse:
-        """账号密码登录，成功下发 httpOnly Session Cookie。"""
+    @app.post("/web/login", response_model=LoginResponse, response_model_exclude_none=True)
+    def web_login(
+        req: LoginRequest,
+        response: Response,
+        x_client: str | None = Header(default=None),
+    ) -> LoginResponse:
+        """账号密码登录，成功下发 httpOnly Session Cookie。
+
+        原生客户端（鸿蒙 @ohos.net.http 不自动管理 Cookie）可带 X-Client: native，
+        此时响应体额外返回 token 供其自行保存；网页端响应体仍为 {"ok": true}。
+        """
         token = web_auth.authenticate(req.username, req.password)
         if token is None:
             raise HTTPException(status_code=401, detail="账号或密码错误")
         _set_session_cookie(response, token)
-        return OkResponse(ok=True)
+        if (x_client or "").strip().lower() == "native":
+            return LoginResponse(ok=True, token=token)
+        return LoginResponse(ok=True)
 
     @app.post("/web/logout", response_model=OkResponse)
     def web_logout(request: Request, response: Response) -> OkResponse:
