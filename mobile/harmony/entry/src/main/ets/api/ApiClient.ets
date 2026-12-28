@@ -1,7 +1,7 @@
 import { http } from '@kit.NetworkKit';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { AppConfig } from '../common/AppConfig';
-import { BootstrapData, ChatResult, SessionState, Poem, FeihuaLine, PoetryMeta } from '../model/Types';
+import { BootstrapData, ChatResult, SessionState, Poem, FeihuaLine, PoetryMeta, GarminSyncStatus } from '../model/Types';
 
 /** 列表型响应统一包一层，避免直接对 JSON.parse 的 Object 做属性访问。 */
 interface ItemsResponse<T> {
@@ -204,5 +204,14 @@ export class ApiClient {
 
   static async poetryUnfavorite(id: string): Promise<void> {
     await ApiClient.request(`/web/poetry/${encodeURIComponent(id)}/favorite`, http.RequestMethod.DELETE);
+  }
+
+  // ---------- 佳明数据刷新 ----------
+  static async triggerGarminSync(): Promise<void> {
+    await ApiClient.request('/web/garmin/sync', http.RequestMethod.POST);
+  }
+
+  static async garminSyncStatus(): Promise<GarminSyncStatus> {
+    return JSON.parse(await ApiClient.request('/web/garmin/sync/status', http.RequestMethod.GET)) as GarminSyncStatus;
   }
 }

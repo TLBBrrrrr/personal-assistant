@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref } from 'vue'
-import { checkSession, fetchBootstrap, logout, makeSessionId, sendChat } from './api'
+import { checkSession, fetchBootstrap, garminSyncStatus, logout, makeSessionId, sendChat, triggerGarminSync } from './api'
 import type { BootstrapData, ChatMessage, EventItem } from './types'
 import { greeting, uid } from './utils'
 import ComposerBox from './components/ComposerBox.vue'
@@ -24,6 +24,9 @@ const error = ref('')
 const showHistory = ref(false) // 手机端抽屉
 const showInsights = ref(false)
 const chatScroll = ref<HTMLElement | null>(null)
+const garminSyncing = ref(false)
+const garminToast = ref('')
+let garminToastTimer: ReturnType<typeof setTimeout> | null = null
 // 左侧档案栏常驻开关：默认常驻，用户选择写入 localStorage，跨刷新保持
 const LEFT_PIN_KEY = 'pa.leftSidebarPinned'
 const leftPinned = ref(localStorage.getItem(LEFT_PIN_KEY) !== '0')
@@ -111,6 +114,38 @@ async function handleLogout() {
   boot.value = { events: [], recommendations: [], metrics: [], stats: { event_count: 0, metric_count: 0 } }
 }
 
+function flashGarminToast(text: string) {
+  garminToast.value = text
+  if (garminToastTimer) clearTimeout(garminToastTimer)
+  garminToastTimer = setTimeout(() => { garminToast.value = '' }, 6000)
+}
+
+/** 手动触发一次佳明后台同步，轮询直到完成，然后刷新指标概览。 */
+async function handleGarminSync() {
+  if (garminSyncing.value) return
+  garminSyncing.value = true
+  try {
+    await triggerGarminSync()
+    // 轮询后端状态（同步在服务端后台线程执行，前台不做任何定时调度）
+    for (let i = 0; i < 90; i++) {
+      await new Promise((r) => setTimeout(r, 2000))
+      const status = await garminSyncStatus()
+      if (!status.running) {
+        await loadBoot()
+        flashGarminToast(status.last_error
+          ? `同步完成（部分失败）：${status.last_error}`
+          : status.last_summary || '佳明数据已刷新')
+        return
+      }
+    }
+    flashGarminToast('同步仍在后台进行，稍后点此查看最新数据')
+  } catch (e) {
+    flashGarminToast(e instanceof Error ? e.message : '触发刷新失败')
+  } finally {
+    garminSyncing.value = false
+  }
+}
+
 onMounted(async () => {
   phoneMq = window.matchMedia('(max-width: 767px)')
   syncPhone()
@@ -122,6 +157,7 @@ onMounted(async () => {
 
 onUnmounted(() => {
   phoneMq?.removeEventListener('change', syncPhone)
+  if (garminToastTimer) clearTimeout(garminToastTimer)
 })
 </script>
 
@@ -180,6 +216,16 @@ onUnmounted(() => {
           在线
         </span>
         <button
+          @click="handleGarminSync"
+          :disabled="garminSyncing"
+          class="flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-[12px] font-medium text-black/55 hover:bg-black/5 disabled:opacity-50 dark:text-white/60 dark:hover:bg-white/10"
+          aria-label="刷新佳明数据"
+          title="刷新佳明数据"
+        >
+          <svg viewBox="0 0 24 24" class="h-4 w-4" :class="garminSyncing ? 'animate-spin' : ''" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.6-6.4" /><path d="M21 3v6h-6" /></svg>
+          <span class="hidden sm:inline">{{ garminSyncing ? '同步中…' : '刷新佳明' }}</span>
+        </button>
+        <button
           @click="showInsights = !showInsights"
           class="flex h-8 w-8 items-center justify-center rounded-lg hover:bg-black/5 dark:hover:bg-white/10 xl:hidden"
           aria-label="推荐"
@@ -196,6 +242,12 @@ onUnmounted(() => {
         </button>
       </div>
     </header>
+
+    <!-- 佳明同步结果轻提示 -->
+    <div
+      v-if="garminToast"
+      class="pointer-events-none fixed left-1/2 top-16 z-50 -translate-x-1/2 rounded-full bg-black/80 px-4 py-2 text-[12px] text-white shadow-lg dark:bg-white/90 dark:text-black/80"
+    >{{ garminToast }}</div>
 
     <!-- 主体 -->
     <div class="relative flex min-h-0 flex-1">

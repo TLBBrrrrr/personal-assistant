@@ -35,6 +35,9 @@ from assistant.poetry import PoetryService, PoetryStore
 from assistant.providers import ModelProvider, build_provider
 from assistant.recall import SQLiteEventStore
 from assistant.recall.tools import register_recall_tools
+from assistant.sport import get_status as garmin_sync_status
+from assistant.sport import start_scheduler as start_garmin_scheduler
+from assistant.sport import trigger_sync as trigger_garmin_sync
 from assistant.tools import ToolRegistry, build_default_registry
 from assistant.webauth import COOKIE_NAME, WebAuth
 from assistant.webdata import build_bootstrap
@@ -393,6 +396,21 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def poetry_unfavorite(poem_id: str) -> dict:
         poetry_service.unfavorite(poem_id)
         return {"ok": True}
+
+    # ---------- 佳明数据刷新（后台定时 + 前台手动触发） ----------
+    @app.post("/web/garmin/sync", dependencies=[Depends(require_web_session)])
+    def garmin_sync_now() -> dict:
+        """手动触发一次佳明同步：后台线程执行，立即返回，前端轮询 /web/garmin/sync/status。"""
+        return trigger_garmin_sync(settings)
+
+    @app.get("/web/garmin/sync/status", dependencies=[Depends(require_web_session)])
+    def garmin_sync_get_status() -> dict:
+        """返回最近一次同步状态（running/摘要/错误/次数）。"""
+        return garmin_sync_status()
+
+    # 每日 03:00（北京时间）后台定时同步：纯服务端线程，前台不参与调度
+    if os.getenv("ASSISTANT_GARMIN_SCHEDULER", "1").strip().lower() not in {"0", "false", "off"}:
+        start_garmin_scheduler(settings)
 
     # ---------- 同源静态托管（前端） ----------
     # 放在所有 API 路由之后，作为兜底；/api 前缀已被中间件剥离，不会误命中。

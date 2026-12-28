@@ -87,3 +87,12 @@ export interface PoetryMeta {
   dynasties: string[];
   total: number;
 }
+
+// ---------- 佳明同步 ----------
+export interface GarminSyncStatus {
+  running: boolean;
+  last_run_at: string | null;
+  last_summary: string;
+  last_error: string | null;
+  run_count: number;
+}

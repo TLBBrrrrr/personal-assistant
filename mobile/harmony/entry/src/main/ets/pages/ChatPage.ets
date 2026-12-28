@@ -12,7 +12,11 @@ export struct ChatPage {
   @State private busy: boolean = false;
   @State private tab: number = 0;
   @State private error: string = '';
+  @State private garminSyncing: boolean = false;
+  @State private garminToast: string = '';
   private sessionId: string = 'harmony-' + Date.now().toString();
+  private toastTimer: number = -1;
+  private syncAlive: boolean = true;
   onLogout: () => void = () => {};
 
   private async send(): Promise<void> {
@@ -43,6 +47,52 @@ export struct ChatPage {
   private async doLogout(): Promise<void> {
     try { await ApiClient.logout(); } catch (_e) { /* 忽略登出网络错误 */ }
     this.onLogout();
+  }
+
+  private flashGarminToast(text: string): void {
+    this.garminToast = text;
+    if (this.toastTimer !== -1) {
+      clearTimeout(this.toastTimer);
+    }
+    this.toastTimer = setTimeout(() => {
+      this.garminToast = '';
+    }, 6000);
+  }
+
+  /** 手动触发一次佳明后台同步，轮询结果并刷新档案/概览（前台不做定时调度）。 */
+  private async handleGarminSync(): Promise<void> {
+    if (this.garminSyncing) return;
+    this.garminSyncing = true;
+    try {
+      await ApiClient.triggerGarminSync();
+      for (let i = 0; i < 90 && this.syncAlive; i++) {
+        await new Promise<void>((resolve) => setTimeout(resolve, 2000));
+        const status = await ApiClient.garminSyncStatus();
+        if (!status.running) {
+          this.flashGarminToast(
+            status.last_error !== null
+              ? `同步完成（部分失败）：${status.last_error}`
+              : (status.last_summary.length > 0 ? status.last_summary : '佳明数据已刷新')
+          );
+          return;
+        }
+      }
+      if (this.syncAlive) {
+        this.flashGarminToast('同步仍在后台进行，稍后重试');
+      }
+    } catch (e) {
+      const err = e as Error;
+      this.flashGarminToast(err.message ?? '触发刷新失败');
+    } finally {
+      this.garminSyncing = false;
+    }
+  }
+
+  aboutToDisappear(): void {
+    this.syncAlive = false;
+    if (this.toastTimer !== -1) {
+      clearTimeout(this.toastTimer);
+    }
   }
 
   @Builder
@@ -78,11 +128,23 @@ export struct ChatPage {
         Row() {
           Text('对话').fontSize(18).fontWeight(FontWeight.Medium)
           Blank()
+          Text(this.garminSyncing ? '同步中…' : '刷新佳明')
+            .fontSize(13).fontColor('#3b6fd0')
+            .enabled(!this.garminSyncing)
+            .onClick(() => { this.handleGarminSync(); })
+            .margin({ right: 16 })
           Text('退出').fontSize(14).fontColor('#888')
             .onClick(() => { this.doLogout(); })
         }
         .width('100%').height(52).padding({ left: 16, right: 16 })
         .backgroundColor('#fff')
+
+        if (this.garminToast.length > 0) {
+          Text(this.garminToast)
+            .fontSize(12).fontColor('#fff')
+            .padding({ left: 14, right: 14, top: 8, bottom: 8 })
+            .width('100%').backgroundColor('#333')
+        }
 
         List() {
           ForEach(this.messages, (msg: ChatMessage) => {

@@ -137,6 +137,29 @@ export async function deleteEvent(id: string): Promise<void> {
   if (!res.ok) throw new Error(await errorDetail(res, `删除失败（${res.status}）`))
 }
 
+// ---------- 佳明数据刷新 ----------
+export interface GarminSyncStatus {
+  running: boolean
+  last_run_at: string | null
+  last_summary: string
+  last_error: string | null
+  run_count: number
+}
+
+/** 触发一次后台佳明同步（立即返回，需轮询 syncStatus 等结果）。 */
+export async function triggerGarminSync(): Promise<{ started: boolean; running: boolean }> {
+  const res = await request('/web/garmin/sync', { method: 'POST' })
+  if (!res.ok) throw new Error(await errorDetail(res, `触发同步失败（${res.status}）`))
+  return res.json()
+}
+
+/** 查询最近一次同步状态。 */
+export async function garminSyncStatus(): Promise<GarminSyncStatus> {
+  const res = await request('/web/garmin/sync/status')
+  if (!res.ok) throw new Error(await errorDetail(res, `查询同步状态失败（${res.status}）`))
+  return res.json()
+}
+
 // ---------- Mock 回退数据（仅后端未启动时使用） ----------
 
 function mockBootstrap(): BootstrapData {
