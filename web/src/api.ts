@@ -18,14 +18,20 @@ async function errorDetail(res: Response, fallback: string): Promise<string> {
   return fallback
 }
 
-/** 探测当前登录态。网络异常时返回 false（视为未登录）。 */
-export async function checkSession(): Promise<boolean> {
+export interface SessionInfo {
+  authenticated: boolean
+  username?: string
+  is_owner?: boolean
+}
+
+/** 探测当前登录态。网络异常时返回未登录。 */
+export async function checkSession(): Promise<SessionInfo> {
   try {
     const res = await request('/web/session')
-    if (!res.ok) return false
-    return (await res.json()).authenticated === true
+    if (!res.ok) return { authenticated: false }
+    return (await res.json()) as SessionInfo
   } catch {
-    return false
+    return { authenticated: false }
   }
 }
 
@@ -38,6 +44,18 @@ export async function login(username: string, password: string): Promise<void> {
   })
   if (!res.ok) {
     throw new Error(await errorDetail(res, '登录失败'))
+  }
+}
+
+/** 注册新账号并自动登录，数据落到该用户独立目录。 */
+export async function register(username: string, password: string): Promise<void> {
+  const res = await request('/web/register', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username, password }),
+  })
+  if (!res.ok) {
+    throw new Error(await errorDetail(res, '注册失败'))
   }
 }
 

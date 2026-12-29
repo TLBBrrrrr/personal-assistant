@@ -1,23 +1,37 @@
 <script setup lang="ts">
 import { ref } from 'vue'
-import { login } from '../api'
+import { login, register } from '../api'
 
 const emit = defineEmits<{ success: [] }>()
 
+const mode = ref<'login' | 'register'>('login')
 const username = ref('')
 const password = ref('')
 const loading = ref(false)
 const error = ref('')
 
+function switchMode(m: 'login' | 'register') {
+  mode.value = m
+  error.value = ''
+}
+
 async function submit() {
   if (loading.value || !username.value.trim() || !password.value) return
+  if (mode.value === 'register' && password.value.length < 6) {
+    error.value = '密码至少 6 位'
+    return
+  }
   loading.value = true
   error.value = ''
   try {
-    await login(username.value.trim(), password.value)
+    if (mode.value === 'register') {
+      await register(username.value.trim(), password.value)
+    } else {
+      await login(username.value.trim(), password.value)
+    }
     emit('success')
   } catch (e) {
-    error.value = e instanceof Error ? e.message : '登录失败'
+    error.value = e instanceof Error ? e.message : (mode.value === 'register' ? '注册失败' : '登录失败')
   } finally {
     loading.value = false
   }
@@ -37,9 +51,25 @@ async function submit() {
       </div>
 
       <h1 class="text-center text-[24px] font-semibold tracking-tight">个人助理</h1>
-      <p class="mt-1.5 text-center text-[13px] text-black/45 dark:text-white/45">登录后开始记录与对话</p>
+      <p class="mt-1.5 text-center text-[13px] text-black/45 dark:text-white/45">登录后开始记录与对话，每人数据独立</p>
 
-      <form class="mt-7 space-y-3" @submit.prevent="submit">
+      <!-- 登录 / 注册 切换 -->
+      <div class="mt-6 flex items-center rounded-xl bg-black/[0.04] p-1 dark:bg-white/[0.06]">
+        <button
+          type="button"
+          @click="switchMode('login')"
+          class="flex-1 rounded-lg py-2 text-[13px] font-medium transition-colors"
+          :class="mode === 'login' ? 'bg-white text-black/85 shadow-sm dark:bg-white/15 dark:text-white/90' : 'text-black/45 dark:text-white/45'"
+        >登录</button>
+        <button
+          type="button"
+          @click="switchMode('register')"
+          class="flex-1 rounded-lg py-2 text-[13px] font-medium transition-colors"
+          :class="mode === 'register' ? 'bg-white text-black/85 shadow-sm dark:bg-white/15 dark:text-white/90' : 'text-black/45 dark:text-white/45'"
+        >注册</button>
+      </div>
+
+      <form class="mt-5 space-y-3" @submit.prevent="submit">
         <div>
           <label class="mb-1.5 block px-1 text-[12px] font-medium text-black/55 dark:text-white/55">账号</label>
           <input
@@ -72,7 +102,7 @@ async function submit() {
           class="mt-2 flex w-full items-center justify-center gap-2 rounded-xl bg-[#007aff] py-3 text-[15px] font-medium text-white shadow-sm transition-all hover:bg-[#0067db] active:scale-[0.99] disabled:opacity-60"
         >
           <svg v-if="loading" viewBox="0 0 24 24" class="h-4 w-4 animate-spin" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 3a9 9 0 1 0 9 9" /></svg>
-          {{ loading ? '登录中…' : '登录' }}
+          {{ loading ? (mode === 'register' ? '注册中…' : '登录中…') : (mode === 'register' ? '注册并进入' : '登录') }}
         </button>
       </form>
     </div>

@@ -10,6 +10,7 @@ export struct LoginPage {
   @State private busy: boolean = false;
   @State private error: string = '';
   @State private showServer: boolean = false;
+  @State private mode: string = 'login'; // 'login' | 'register'
   onLogin: () => void = () => {};
 
   private async doLogin(): Promise<void> {
@@ -17,15 +18,23 @@ export struct LoginPage {
       this.error = '请输入账号和密码';
       return;
     }
+    if (this.mode === 'register' && this.password.length < 6) {
+      this.error = '密码至少 6 位';
+      return;
+    }
     this.busy = true;
     this.error = '';
     try {
       AppConfig.setBase(this.serverBase);
-      await ApiClient.login(this.username, this.password);
+      if (this.mode === 'register') {
+        await ApiClient.register(this.username, this.password);
+      } else {
+        await ApiClient.login(this.username, this.password);
+      }
       this.onLogin();
     } catch (e) {
       const err = e as Error;
-      this.error = err.message ?? '登录失败';
+      this.error = err.message ?? (this.mode === 'register' ? '注册失败' : '登录失败');
     } finally {
       this.busy = false;
     }
@@ -35,9 +44,30 @@ export struct LoginPage {
     Column() {
       Column() {
         Text('个人助理').fontSize(28).fontWeight(FontWeight.Bold).fontColor('#1a1a1a')
-        Text('记录与对话，随时随地').fontSize(14).fontColor('#888').margin({ top: 8 })
+        Text('记录与对话，每人数据独立').fontSize(14).fontColor('#888').margin({ top: 8 })
       }
-      .margin({ top: 90, bottom: 40 })
+      .margin({ top: 90, bottom: 32 })
+
+      Row() {
+        Text('登录')
+          .fontSize(14).fontWeight(this.mode === 'login' ? FontWeight.Bold : FontWeight.Normal)
+          .fontColor(this.mode === 'login' ? '#3b6fd0' : '#999')
+          .layoutWeight(1).textAlign(TextAlign.Center)
+          .padding({ top: 10, bottom: 10 })
+          .backgroundColor(this.mode === 'login' ? '#eaf1ff' : Color.Transparent)
+          .borderRadius(10)
+          .onClick(() => { this.mode = 'login'; this.error = ''; })
+        Text('注册')
+          .fontSize(14).fontWeight(this.mode === 'register' ? FontWeight.Bold : FontWeight.Normal)
+          .fontColor(this.mode === 'register' ? '#3b6fd0' : '#999')
+          .layoutWeight(1).textAlign(TextAlign.Center)
+          .padding({ top: 10, bottom: 10 })
+          .backgroundColor(this.mode === 'register' ? '#eaf1ff' : Color.Transparent)
+          .borderRadius(10)
+          .onClick(() => { this.mode = 'register'; this.error = ''; })
+      }
+      .width('100%').backgroundColor('#eef0f4').borderRadius(12).padding(3)
+      .margin({ bottom: 20 })
 
       TextInput({ placeholder: '账号', text: this.username })
         .onChange((v: string) => { this.username = v; })
@@ -54,7 +84,9 @@ export struct LoginPage {
         Text(this.error).fontSize(13).fontColor('#d33').width('100%').margin({ bottom: 16 })
       }
 
-      Button(this.busy ? '登录中…' : '登录')
+      Button(this.busy
+        ? (this.mode === 'register' ? '注册中…' : '登录中…')
+        : (this.mode === 'register' ? '注册并进入' : '登录'))
         .width('100%').height(48).fontSize(16)
         .enabled(!this.busy)
         .onClick(() => { this.doLogin(); })

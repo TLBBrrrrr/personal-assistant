@@ -52,6 +52,8 @@ export interface ChatResult {
 
 export interface SessionState {
   authenticated: boolean;
+  username?: string;
+  is_owner?: boolean;
 }
 
 export interface ChatMessage {

@@ -39,7 +39,7 @@ from assistant.sport import get_status as garmin_sync_status
 from assistant.sport import start_scheduler as start_garmin_scheduler
 from assistant.sport import trigger_sync as trigger_garmin_sync
 from assistant.tools import ToolRegistry, build_default_registry
-from assistant.webauth import COOKIE_NAME, WebAuth
+from assistant.users import COOKIE_NAME, User, UserError, UserStore
 from assistant.webdata import build_bootstrap
 
 
@@ -79,6 +79,8 @@ class LoginResponse(BaseModel):
 
 class SessionResponse(BaseModel):
     authenticated: bool
+    username: str | None = None
+    is_owner: bool = False
 
 
 class EventPatchRequest(BaseModel):
@@ -173,19 +175,45 @@ class StripApiPrefixMiddleware:
         await self.app(scope, receive, send)
 
 
+@dataclass
+class UserRuntime:
+    """单个用户的隔离资源：事件库/指标库/诗词收藏/对话会话各自独立。"""
+
+    event_store: SQLiteEventStore
+    metric_store: SQLiteMetricStore
+    poetry_service: PoetryService
+    sessions: SessionStore
+
+
 # ---------- 应用工厂 ----------
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or Settings.from_env()
     provider = build_provider(settings)
-    registry = build_default_registry()
-    store = SQLiteEventStore(settings.data_dir / settings.events_db)
-    metric_store = SQLiteMetricStore(settings.data_dir / settings.metrics_db)
-    poetry_service = PoetryService(PoetryStore(settings.data_dir / "poetry.db"))
-    register_recall_tools(registry, store)
-    sessions = SessionStore(settings, provider, registry, store)
+    user_store = UserStore(settings.data_dir / "users.db", data_dir=settings.data_dir)
+
+    # 按用户懒加载隔离资源（种子用户 rtt 的 data_dir 即 settings.data_dir，复用现有库）
+    runtimes: dict[str, UserRuntime] = {}
+    runtimes_guard = threading.Lock()
+
+    def runtime_for(user: User) -> UserRuntime:
+        with runtimes_guard:
+            rt = runtimes.get(user.id)
+            if rt is None:
+                registry = build_default_registry()
+                event_store = SQLiteEventStore(user.data_dir / settings.events_db)
+                register_recall_tools(registry, event_store)
+                metric_store = SQLiteMetricStore(user.data_dir / settings.metrics_db)
+                poetry_service = PoetryService(PoetryStore(user.data_dir / "poetry.db"))
+                rt = UserRuntime(
+                    event_store=event_store,
+                    metric_store=metric_store,
+                    poetry_service=poetry_service,
+                    sessions=SessionStore(settings, provider, registry, event_store),
+                )
+                runtimes[user.id] = rt
+            return rt
 
     api_key = os.getenv("ASSISTANT_API_KEY_TOKEN", "").strip()
-    web_auth = WebAuth()
     cors_origins = [
         o.strip()
         for o in os.getenv("ASSISTANT_CORS_ORIGINS", "*").split(",")
@@ -204,15 +232,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         CORSMiddleware,
         allow_origins=cors_origins,
         allow_credentials=allow_credentials,
-        allow_methods=["POST", "GET"],
-        allow_headers=["Content-Type", "X-API-Key"],
+        allow_methods=["POST", "GET", "PATCH", "DELETE"],
+        allow_headers=["Content-Type", "X-API-Key", "X-Client"],
     )
     # /api 前缀剥离：必须在路由匹配前生效，故用纯 ASGI 中间件包在最外层
     app.add_middleware(StripApiPrefixMiddleware)
 
     # 挂到 app.state，便于测试与运维检查
     app.state.settings = settings
-    app.state.sessions = sessions
+    app.state.user_store = user_store
     app.state.provider = provider
 
     def require_key(x_api_key: str | None = Header(default=None)) -> None:
@@ -222,15 +250,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if not x_api_key or not secrets.compare_digest(x_api_key, api_key):
             raise HTTPException(status_code=401, detail="无效或缺失的 API Key")
 
-    def require_web_session(request: Request) -> None:
-        """Web 前端鉴权：校验 httpOnly Cookie 里的 session token。"""
+    def require_web_session(request: Request) -> User:
+        """Web 前端鉴权：校验 httpOnly Cookie 里的 session token，返回当前用户。"""
         token = request.cookies.get(COOKIE_NAME)
-        if not web_auth.validate(token):
+        user = user_store.validate(token)
+        if user is None:
             raise HTTPException(status_code=401, detail="未登录或会话已过期")
+        return user
 
-    def _run_chat(req: ChatRequest) -> ChatResponse:
-        """对话执行核心：/chat 与 /web/chat（BFF）共用。"""
-        session = sessions.get(req.session_id, reset=req.reset)
+    def _run_chat(req: ChatRequest, rt: UserRuntime, *, scope: str) -> ChatResponse:
+        """对话执行核心：/chat 与 /web/chat（BFF）共用；会话按用户隔离。"""
+        scoped_id = f"{scope}::{req.session_id}"
+        session = rt.sessions.get(scoped_id, reset=req.reset)
         with session.lock:
             try:
                 result = session.conversation.run_turn(req.message)
@@ -253,12 +284,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return HealthResponse(
             status="ok",
             provider=provider.description,
-            sessions=sessions.count(),
+            sessions=sum(rt.sessions.count() for rt in runtimes.values()),
         )
 
     @app.post("/chat", response_model=ChatResponse, dependencies=[Depends(require_key)])
     def chat(req: ChatRequest) -> ChatResponse:
-        return _run_chat(req)
+        # 旧 API Key 端点：使用种子用户（owner）的数据空间，会话按 "apikey" 作用域隔离
+        owner = user_store.get_owner()
+        assert owner is not None  # _seed_owner 保证存在
+        return _run_chat(req, runtime_for(owner), scope="apikey")
 
     # ---------- Web 鉴权 ----------
     SESSION_MAX_AGE = 7 * 86400
@@ -270,7 +304,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             max_age=SESSION_MAX_AGE,
             httponly=True,
             samesite="lax",
-            secure=WebAuth.cookie_secure(),
+            secure=os.getenv("ASSISTANT_WEB_COOKIE_SECURE", "").strip().lower()
+            in {"1", "true", "yes", "on"},
             path="/",
         )
 
@@ -285,9 +320,26 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         原生客户端（鸿蒙 @ohos.net.http 不自动管理 Cookie）可带 X-Client: native，
         此时响应体额外返回 token 供其自行保存；网页端响应体仍为 {"ok": true}。
         """
-        token = web_auth.authenticate(req.username, req.password)
-        if token is None:
+        result = user_store.authenticate(req.username, req.password)
+        if result is None:
             raise HTTPException(status_code=401, detail="账号或密码错误")
+        _user, token = result
+        _set_session_cookie(response, token)
+        if (x_client or "").strip().lower() == "native":
+            return LoginResponse(ok=True, token=token)
+        return LoginResponse(ok=True)
+
+    @app.post("/web/register", response_model=LoginResponse, response_model_exclude_none=True)
+    def web_register(
+        req: LoginRequest,
+        response: Response,
+        x_client: str | None = Header(default=None),
+    ) -> LoginResponse:
+        """注册新账号并自动登录，数据落到该用户独立目录。"""
+        try:
+            _user, token = user_store.register(req.username, req.password)
+        except UserError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
         _set_session_cookie(response, token)
         if (x_client or "").strip().lower() == "native":
             return LoginResponse(ok=True, token=token)
@@ -296,30 +348,37 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.post("/web/logout", response_model=OkResponse)
     def web_logout(request: Request, response: Response) -> OkResponse:
         """登出：服务端吊销 token 并清除 Cookie。"""
-        web_auth.revoke(request.cookies.get(COOKIE_NAME))
+        user_store.revoke(request.cookies.get(COOKIE_NAME))
         response.delete_cookie(key=COOKIE_NAME, path="/")
         return OkResponse(ok=True)
 
     @app.get("/web/session", response_model=SessionResponse)
     def web_session(request: Request) -> SessionResponse:
-        """前端启动时探测登录态（免鉴权，仅返回是否登录）。"""
-        return SessionResponse(authenticated=web_auth.validate(request.cookies.get(COOKIE_NAME)))
+        """前端启动时探测登录态，返回是否已登录及当前用户名。"""
+        user = user_store.validate(request.cookies.get(COOKIE_NAME))
+        if user is None:
+            return SessionResponse(authenticated=False)
+        return SessionResponse(authenticated=True, username=user.username, is_owner=user.is_owner)
 
     # ---------- Web BFF（需登录） ----------
     # 对话不校验 X-API-Key，而是校验 Web Session Cookie；模型 key 始终留在服务端。
-    @app.get("/web/bootstrap", dependencies=[Depends(require_web_session)])
-    def web_bootstrap() -> dict:
-        """首屏数据：事件档案 + 指标概览 + 推荐，全部只读。"""
-        return build_bootstrap(store, metric_store)
+    @app.get("/web/bootstrap")
+    def web_bootstrap(user: User = Depends(require_web_session)) -> dict:
+        """首屏数据：事件档案 + 指标概览 + 推荐，全部只读且按用户隔离。"""
+        rt = runtime_for(user)
+        return build_bootstrap(rt.event_store, rt.metric_store)
 
-    @app.post("/web/chat", response_model=ChatResponse, dependencies=[Depends(require_web_session)])
-    def web_chat(req: ChatRequest) -> ChatResponse:
+    @app.post("/web/chat", response_model=ChatResponse)
+    def web_chat(req: ChatRequest, user: User = Depends(require_web_session)) -> ChatResponse:
         """BFF 对话代理：服务端持有模型 key，前端只需登录 Cookie。"""
-        return _run_chat(req)
+        return _run_chat(req, runtime_for(user), scope=f"user:{user.id}")
 
-    @app.patch("/web/events/{event_id}", dependencies=[Depends(require_web_session)])
-    def web_update_event(event_id: str, req: EventPatchRequest) -> dict:
+    @app.patch("/web/events/{event_id}")
+    def web_update_event(
+        event_id: str, req: EventPatchRequest, user: User = Depends(require_web_session)
+    ) -> dict:
         """编辑事件档案：只更新显式传入的字段。"""
+        store = runtime_for(user).event_store
         if store.get(event_id) is None:
             raise HTTPException(status_code=404, detail="事件不存在")
         patch = req.model_dump(exclude_none=True)
@@ -342,70 +401,82 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(status_code=404, detail="事件不存在")
         return {"ok": True}
 
-    @app.delete("/web/events/{event_id}", dependencies=[Depends(require_web_session)])
-    def web_delete_event(event_id: str) -> dict:
+    @app.delete("/web/events/{event_id}")
+    def web_delete_event(event_id: str, user: User = Depends(require_web_session)) -> dict:
         """删除事件档案。"""
-        if not store.delete(event_id):
+        if not runtime_for(user).event_store.delete(event_id):
             raise HTTPException(status_code=404, detail="事件不存在")
         return {"ok": True}
 
-    # ---------- 诗词模块（需登录） ----------
-    @app.get("/web/poetry/daily", dependencies=[Depends(require_web_session)])
-    def poetry_daily() -> dict:
+    # ---------- 诗词模块（需登录，收藏按用户隔离） ----------
+    @app.get("/web/poetry/daily")
+    def poetry_daily(user: User = Depends(require_web_session)) -> dict:
         """每日一首：按日期确定性选择，同一天全终端一致。"""
-        return poetry_service.daily()
+        return runtime_for(user).poetry_service.daily()
 
-    @app.get("/web/poetry/search", dependencies=[Depends(require_web_session)])
-    def poetry_search(q: str = "", author: str = "", dynasty: str = "") -> dict:
+    @app.get("/web/poetry/search")
+    def poetry_search(
+        q: str = "", author: str = "", dynasty: str = "",
+        user: User = Depends(require_web_session),
+    ) -> dict:
         """按关键词/作者/朝代检索。"""
-        return {"items": poetry_service.search(q=q, author=author, dynasty=dynasty)}
+        return {"items": runtime_for(user).poetry_service.search(q=q, author=author, dynasty=dynasty)}
 
-    @app.get("/web/poetry/feihualing", dependencies=[Depends(require_web_session)])
-    def poetry_feihualing(char: str = "") -> dict:
+    @app.get("/web/poetry/feihualing")
+    def poetry_feihualing(char: str = "", user: User = Depends(require_web_session)) -> dict:
         """飞花令：找出含指定字的诗句。"""
-        return {"items": poetry_service.feihualing(char)}
+        return {"items": runtime_for(user).poetry_service.feihualing(char)}
 
-    @app.get("/web/poetry/favorites", dependencies=[Depends(require_web_session)])
-    def poetry_favorites() -> dict:
+    @app.get("/web/poetry/favorites")
+    def poetry_favorites(user: User = Depends(require_web_session)) -> dict:
         """收藏列表。"""
-        return {"items": poetry_service.favorites()}
+        return {"items": runtime_for(user).poetry_service.favorites()}
 
-    @app.get("/web/poetry/meta", dependencies=[Depends(require_web_session)])
-    def poetry_meta() -> dict:
+    @app.get("/web/poetry/meta")
+    def poetry_meta(user: User = Depends(require_web_session)) -> dict:
         """筛选项：作者列表、朝代列表、总数。"""
+        svc = runtime_for(user).poetry_service
         return {
-            "authors": poetry_service.authors(),
-            "dynasties": poetry_service.dynasties(),
-            "total": len(poetry_service._by_id),
+            "authors": svc.authors(),
+            "dynasties": svc.dynasties(),
+            "total": len(svc._by_id),
         }
 
-    @app.get("/web/poetry/{poem_id}", dependencies=[Depends(require_web_session)])
-    def poetry_get(poem_id: str) -> dict:
-        p = poetry_service.get(poem_id)
+    @app.get("/web/poetry/{poem_id}")
+    def poetry_get(poem_id: str, user: User = Depends(require_web_session)) -> dict:
+        p = runtime_for(user).poetry_service.get(poem_id)
         if p is None:
             raise HTTPException(status_code=404, detail="诗词不存在")
         return p
 
-    @app.post("/web/poetry/{poem_id}/favorite", dependencies=[Depends(require_web_session)])
-    def poetry_favorite(poem_id: str) -> dict:
-        if not poetry_service.favorite(poem_id):
+    @app.post("/web/poetry/{poem_id}/favorite")
+    def poetry_favorite(poem_id: str, user: User = Depends(require_web_session)) -> dict:
+        if not runtime_for(user).poetry_service.favorite(poem_id):
             raise HTTPException(status_code=404, detail="诗词不存在")
         return {"ok": True}
 
-    @app.delete("/web/poetry/{poem_id}/favorite", dependencies=[Depends(require_web_session)])
-    def poetry_unfavorite(poem_id: str) -> dict:
-        poetry_service.unfavorite(poem_id)
+    @app.delete("/web/poetry/{poem_id}/favorite")
+    def poetry_unfavorite(poem_id: str, user: User = Depends(require_web_session)) -> dict:
+        runtime_for(user).poetry_service.unfavorite(poem_id)
         return {"ok": True}
 
     # ---------- 佳明数据刷新（后台定时 + 前台手动触发） ----------
-    @app.post("/web/garmin/sync", dependencies=[Depends(require_web_session)])
-    def garmin_sync_now() -> dict:
+    # 多用户佳明 Key 尚未实现：全局佳明 Key 属于 owner，暂仅 owner 可触发/查看；
+    # 其他用户调用返回 403，前端据此提示「佳明同步暂仅主账号可用」。
+    def _require_owner(user: User) -> None:
+        if not user.is_owner:
+            raise HTTPException(status_code=403, detail="佳明同步暂仅主账号可用")
+
+    @app.post("/web/garmin/sync")
+    def garmin_sync_now(user: User = Depends(require_web_session)) -> dict:
         """手动触发一次佳明同步：后台线程执行，立即返回，前端轮询 /web/garmin/sync/status。"""
+        _require_owner(user)
         return trigger_garmin_sync(settings)
 
-    @app.get("/web/garmin/sync/status", dependencies=[Depends(require_web_session)])
-    def garmin_sync_get_status() -> dict:
+    @app.get("/web/garmin/sync/status")
+    def garmin_sync_get_status(user: User = Depends(require_web_session)) -> dict:
         """返回最近一次同步状态（running/摘要/错误/次数）。"""
+        _require_owner(user)
         return garmin_sync_status()
 
     # 每日 03:00（北京时间）后台定时同步：纯服务端线程，前台不参与调度

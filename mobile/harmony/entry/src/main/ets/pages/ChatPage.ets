@@ -14,6 +14,7 @@ export struct ChatPage {
   @State private error: string = '';
   @State private garminSyncing: boolean = false;
   @State private garminToast: string = '';
+  @State private isOwner: boolean = false;
   private sessionId: string = 'harmony-' + Date.now().toString();
   private toastTimer: number = -1;
   private syncAlive: boolean = true;
@@ -88,6 +89,12 @@ export struct ChatPage {
     }
   }
 
+  aboutToAppear(): void {
+    ApiClient.fetchSessionState()
+      .then((s) => { this.isOwner = s.is_owner === true; })
+      .catch(() => { this.isOwner = false; });
+  }
+
   aboutToDisappear(): void {
     this.syncAlive = false;
     if (this.toastTimer !== -1) {
@@ -128,11 +135,13 @@ export struct ChatPage {
         Row() {
           Text('对话').fontSize(18).fontWeight(FontWeight.Medium)
           Blank()
-          Text(this.garminSyncing ? '同步中…' : '刷新佳明')
-            .fontSize(13).fontColor('#3b6fd0')
-            .enabled(!this.garminSyncing)
-            .onClick(() => { this.handleGarminSync(); })
-            .margin({ right: 16 })
+          if (this.isOwner) {
+            Text(this.garminSyncing ? '同步中…' : '刷新佳明')
+              .fontSize(13).fontColor('#3b6fd0')
+              .enabled(!this.garminSyncing)
+              .onClick(() => { this.handleGarminSync(); })
+              .margin({ right: 16 })
+          }
           Text('退出').fontSize(14).fontColor('#888')
             .onClick(() => { this.doLogout(); })
         }

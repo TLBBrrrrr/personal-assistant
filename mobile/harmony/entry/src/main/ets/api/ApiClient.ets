@@ -133,10 +133,14 @@ export class ApiClient {
     }
   }
 
+  static async fetchSessionState(): Promise<SessionState> {
+    const text = await ApiClient.request('/web/session', http.RequestMethod.GET);
+    return JSON.parse(text) as SessionState;
+  }
+
   static async checkSession(): Promise<boolean> {
     try {
-      const text = await ApiClient.request('/web/session', http.RequestMethod.GET);
-      const data = JSON.parse(text) as SessionState;
+      const data = await ApiClient.fetchSessionState();
       return data.authenticated === true;
     } catch (_e) {
       return false;
@@ -144,7 +148,15 @@ export class ApiClient {
   }
 
   static async login(username: string, password: string): Promise<void> {
-    const text = await ApiClient.request('/web/login', http.RequestMethod.POST,
+    await ApiClient.authRequest('/web/login', username, password);
+  }
+
+  static async register(username: string, password: string): Promise<void> {
+    await ApiClient.authRequest('/web/register', username, password);
+  }
+
+  private static async authRequest(path: string, username: string, password: string): Promise<void> {
+    const text = await ApiClient.request(path, http.RequestMethod.POST,
       JSON.stringify({ username: username, password: password }),
       { 'X-Client': 'native' });
     const data = JSON.parse(text) as LoginResult;

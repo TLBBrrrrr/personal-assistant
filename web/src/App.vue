@@ -12,6 +12,8 @@ import PoetryView from './components/PoetryView.vue'
 
 const view = ref<'chat' | 'poetry'>('chat')
 const authed = ref(false)
+const username = ref('')
+const isOwner = ref(false)
 const authChecking = ref(true)
 const sessionId = makeSessionId()
 const boot = ref<BootstrapData>({
@@ -103,6 +105,9 @@ function handleEventSelect(event: EventItem) {
 }
 
 async function onLoginSuccess() {
+  const info = await checkSession()
+  username.value = info.username ?? ''
+  isOwner.value = info.is_owner === true
   authed.value = true
   await loadBoot()
 }
@@ -110,6 +115,8 @@ async function onLoginSuccess() {
 async function handleLogout() {
   await logout()
   authed.value = false
+  username.value = ''
+  isOwner.value = false
   messages.value = []
   boot.value = { events: [], recommendations: [], metrics: [], stats: { event_count: 0, metric_count: 0 } }
 }
@@ -150,7 +157,10 @@ onMounted(async () => {
   phoneMq = window.matchMedia('(max-width: 767px)')
   syncPhone()
   phoneMq.addEventListener('change', syncPhone)
-  authed.value = await checkSession()
+  const info = await checkSession()
+  authed.value = info.authenticated
+  username.value = info.username ?? ''
+  isOwner.value = info.is_owner === true
   authChecking.value = false
   if (authed.value) await loadBoot()
 })
@@ -211,11 +221,15 @@ onUnmounted(() => {
             :class="view === 'poetry' ? 'bg-white text-black/80 shadow-sm dark:bg-white/10 dark:text-white/85' : 'text-black/45 dark:text-white/45'"
           >诗词</button>
         </div>
+        <span v-if="username" class="hidden items-center gap-1 rounded-full bg-black/[0.04] px-2.5 py-1 text-[11px] font-medium text-black/55 dark:bg-white/[0.08] dark:text-white/60 sm:flex">
+          {{ username }}
+        </span>
         <span class="hidden items-center gap-1.5 rounded-full bg-green-500/10 px-2.5 py-1 text-[11px] font-medium text-green-600 dark:text-green-400 sm:flex">
           <span class="h-1.5 w-1.5 rounded-full bg-green-500" />
           在线
         </span>
         <button
+          v-if="isOwner"
           @click="handleGarminSync"
           :disabled="garminSyncing"
           class="flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-[12px] font-medium text-black/55 hover:bg-black/5 disabled:opacity-50 dark:text-white/60 dark:hover:bg-white/10"
